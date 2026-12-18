@@ -1,5 +1,9 @@
 ## 0.4.3-wip
 
+- Fixed `dart2js` benchmarks quantizing to 1 ms under Node.js and D8 (where
+  `window` is undefined, causing `Stopwatch` to fall back to `Date.now()`) by
+  reading `globalThis.performance.now()` via `dart:js_interop` when the platform
+  `Stopwatch` frequency is below 1 MHz.
 - Added opt-in early stopping (`--stop-at-ci <fraction>` on `bench_press run`
   and benchmark entrypoints, and `BenchmarkConfig.stopAtCi`). Once a cell has at
   least 8 trials, collection stops as soon as the 95% CI half-width

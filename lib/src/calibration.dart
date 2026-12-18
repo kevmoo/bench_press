@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:meta/meta.dart';
 
+import 'clock.dart';
 import 'config.dart';
 import 'stats/warmup.dart';
 
@@ -98,7 +99,7 @@ abstract final class BenchmarkCalibrator() {
     @visibleForTesting Stopwatch? stopwatch,
   }) {
     var iterations = 1;
-    stopwatch ??= Stopwatch();
+    stopwatch ??= createStopwatch();
 
     // Exponential probing loop to find measurable duration
     while (true) {
@@ -141,7 +142,7 @@ abstract final class BenchmarkCalibrator() {
     @visibleForTesting Stopwatch? stopwatch,
   }) async {
     var iterations = 1;
-    stopwatch ??= Stopwatch();
+    stopwatch ??= createStopwatch();
 
     while (true) {
       stopwatch.reset();
