@@ -54,7 +54,7 @@ final BenchmarkVariant variantBenchmark = BenchmarkVariant(
     for (var i = 0; i < 250; i++) {
       sb.write('token_$i');
     }
-    Blackhole.consume(sb.toString());
+    return sb.toString();
   },
   throughput: const Throughput.elements(250, unit: 'tokens'),
 );
@@ -73,7 +73,7 @@ final BenchmarkGroup stringBuildingGroup = BenchmarkGroup(
         for (var i = 0; i < 50; i++) {
           s += 'token';
         }
-        Blackhole.consume(s);
+        return s;
       },
       isBaseline: true,
       throughput: const Throughput.elements(50, unit: 'tokens'),
@@ -83,11 +83,11 @@ final BenchmarkGroup stringBuildingGroup = BenchmarkGroup(
       for (var i = 0; i < 50; i++) {
         sb.write('token');
       }
-      Blackhole.consume(sb.toString());
+      return sb.toString();
     }, throughput: const Throughput.elements(50, unit: 'tokens')),
     BenchmarkVariant('join', () {
       final list = List.filled(50, 'token');
-      Blackhole.consume(list.join());
+      return list.join();
     }, throughput: const Throughput.elements(50, unit: 'tokens')),
   ],
 );

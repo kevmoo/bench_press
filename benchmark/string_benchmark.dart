@@ -18,7 +18,7 @@ final BenchmarkGroup stringConstructionGroup = BenchmarkGroup(
         for (var i = 0; i < _itemCount; i++) {
           result += _words[i];
         }
-        Blackhole.consume(result);
+        return result;
       },
       isBaseline: true,
       throughput: const Throughput.elements(_itemCount, unit: 'tokens'),
@@ -28,19 +28,20 @@ final BenchmarkGroup stringConstructionGroup = BenchmarkGroup(
       for (var i = 0; i < _itemCount; i++) {
         sb.write(_words[i]);
       }
-      Blackhole.consume(sb.toString());
+      return sb.toString();
     }, throughput: const Throughput.elements(_itemCount, unit: 'tokens')),
     BenchmarkVariant('interpolation', () {
       var result = '';
       for (var i = 0; i < _itemCount; i++) {
         result = '$result${_words[i]}';
       }
-      Blackhole.consume(result);
+      return result;
     }, throughput: const Throughput.elements(_itemCount, unit: 'tokens')),
-    BenchmarkVariant('join', () {
-      final result = _words.join();
-      Blackhole.consume(result);
-    }, throughput: const Throughput.elements(_itemCount, unit: 'tokens')),
+    BenchmarkVariant(
+      'join',
+      _words.join,
+      throughput: const Throughput.elements(_itemCount, unit: 'tokens'),
+    ),
   ],
 );
 
