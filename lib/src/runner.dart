@@ -6,6 +6,7 @@ import 'package:meta/meta.dart';
 import 'batch_runner.dart';
 import 'blackhole.dart';
 import 'calibration.dart';
+import 'clock.dart';
 import 'config.dart';
 import 'harness.dart';
 import 'stats/fieller.dart';
@@ -94,7 +95,7 @@ abstract final class BenchmarkRunner() {
       );
 
       final warmupDetector = AdaptiveWarmupDetector(config: config);
-      final warmupStopwatch = Stopwatch()..start();
+      final warmupStopwatch = createStopwatch()..start();
 
       while (true) {
         final measurement = (runBatch ?? BatchRunner.runSync)(
@@ -181,7 +182,7 @@ abstract final class BenchmarkRunner() {
       );
 
       final warmupDetector = AdaptiveWarmupDetector(config: config);
-      final warmupStopwatch = Stopwatch()..start();
+      final warmupStopwatch = createStopwatch()..start();
 
       while (true) {
         final measurement = await (runBatch ?? BatchRunner.runAsync)(
@@ -342,7 +343,7 @@ abstract final class BenchmarkRunner() {
     required bool isAsync,
   }) async {
     final warmupDetector = AdaptiveWarmupDetector(config: config);
-    final warmupStopwatch = Stopwatch()..start();
+    final warmupStopwatch = createStopwatch()..start();
 
     while (true) {
       final perOpNs = await _measureVariantBatch(
@@ -545,7 +546,7 @@ abstract final class BenchmarkRunner() {
       final measurement = BatchRunner.runVariantSync(variant, iterations);
       return measurement.perOpNanoseconds;
     }
-    final batchStopwatch = Stopwatch()..start();
+    final batchStopwatch = createStopwatch()..start();
     for (var i = 0; i < iterations; i++) {
       await variant.executeAsync();
     }
