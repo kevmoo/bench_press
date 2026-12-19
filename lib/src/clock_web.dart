@@ -9,14 +9,21 @@ const int _microsecondsPerSecond = 1000000;
 /// least 1 MHz (such as `dart2wasm` and `dart2js` in browsers). On `dart2js`
 /// hosts without `window` — including Node.js, D8, and Web Workers —
 /// `Stopwatch` falls back to 1 kHz `Date.now()`, so this reads
-/// `globalThis.performance.now()` (1 µs resolution) when available, avoiding
-/// any `globalThis.window` shim, and falls back to the platform [Stopwatch]
-/// otherwise.
+/// `globalThis.performance.now()` (1 µs resolution) without defining a
+/// `globalThis.window` shim, and throws [UnsupportedError] if
+/// `globalThis.performance.now` is unavailable.
 Stopwatch createStopwatch() {
   final native = Stopwatch();
   if (native.frequency >= _microsecondsPerSecond) return native;
   final performance = _readPerformance();
-  return performance != null ? _PerformanceStopwatch(performance) : native;
+  if (performance == null) {
+    throw UnsupportedError(
+      'High-resolution timing requires a >= 1 MHz Stopwatch or '
+      'globalThis.performance.now(), but Stopwatch.frequency is '
+      '${native.frequency} Hz and globalThis.performance.now is unavailable.',
+    );
+  }
+  return _PerformanceStopwatch(performance);
 }
 
 _Performance? _readPerformance() {

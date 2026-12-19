@@ -16,7 +16,17 @@ import 'package:bench_press/src/clock.dart';
 
 void main() {
   final raw = Stopwatch();
-  final sw = createStopwatch();
+  final Stopwatch sw;
+  try {
+    sw = createStopwatch();
+  } on UnsupportedError catch (e) {
+    print(jsonEncode({
+      'rawFreq': raw.frequency,
+      'error': 'unsupported',
+      'message': e.message,
+    }));
+    return;
+  }
 
   final initialRunning = sw.isRunning;
   final initialTicks = sw.elapsedTicks;
@@ -308,7 +318,7 @@ globalThis.performance = {
     );
 
     test(
-      'Node.js falls back to 1 kHz when performance is missing or invalid',
+      'Node.js throws UnsupportedError when performance is missing or invalid',
       () async {
         for (final setupJs in const [
           'delete globalThis.performance;',
@@ -321,7 +331,12 @@ globalThis.performance = {
             probeJsPath,
             setupJs: setupJs,
           );
-          check(data['freq'], because: setupJs).equals(1000);
+          check(data['rawFreq'], because: setupJs).equals(1000);
+          check(data['error'], because: setupJs).equals('unsupported');
+          check(
+            data['message'],
+            because: setupJs,
+          ).isA<String>().contains('performance.now');
         }
       },
       skip: nodeExe == null ? 'Node.js not found' : null,
