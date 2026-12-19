@@ -7,8 +7,9 @@ Dart and Flutter.
   Native AOT (`dart compile exe`), WebAssembly (`dart compile wasm`), and
   JavaScript (`dart compile js`) with a single command.
 - **Dead Code Elimination (DCE) Barrier**: `Blackhole.consume` prevents
-  optimizing compilers from erasing benchmark loops with zero per-iteration heap
-  allocations.
+  optimizing compilers from erasing benchmark loops, avoiding per-iteration heap
+  allocations for object references and VM Smis (primitives such as `double`, VM
+  `Mint`, and `dart2wasm` `int` may box into `List<Object?>`).
 - **Adaptive Warmup & Interleaved Trials**: Automatically detects steady-state
   warmup convergence, calibrates ~100ms trial batches, and interleaves group
   variants in counterbalanced `ABBA BAAB` visits to cancel host thermal drift,
@@ -107,8 +108,16 @@ Future<void> main(List<String> args) async {
 ```
 
 Note: `BenchmarkVariant` (used by `Benchmark.compare`, `Benchmark.matrix`, and
-`BenchmarkGroup`) automatically passes the return value of each action closure
-to `Blackhole.consume` (awaiting `Future`s when async).
+`BenchmarkGroup`) unconditionally passes the return value of each action closure
+(including `null` from `void` callbacks) to `Blackhole.consume` (awaiting
+`Future`s when async). Return the value directly rather than calling
+`Blackhole.consume` manually inside a `void` closure, which double-consumes and
+still pins up to 4 references. Because `Blackhole.consume` retains up to 8 live
+references simultaneously until the post-batch drain, avoid returning or passing
+large object graphs directly (doing so can trigger Old-Space promotion and Major
+GC)—return a cheap scalar summary (such as `result.length` or a checksum) for
+`no-retain` throughput, or store into a single escaping static field for
+`retain-one`.
 
 #### Parameterized Matrix Comparisons (`Benchmark.matrix`)
 
