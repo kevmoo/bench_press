@@ -62,8 +62,8 @@ final class RunCommand({
         'output',
         abbr: 'o',
         help:
-            'File path to save/merge benchmark suite results JSON. Falls back '
-            'to defaults.output in bench_press.yaml, then '
+            'File path to save benchmark suite results JSON. Falls back to '
+            'defaults.output in bench_press.yaml, then '
             '$defaultTelemetryFileName.',
       )
       ..addOption(
@@ -74,7 +74,16 @@ final class RunCommand({
       ..addFlag(
         'no-save',
         negatable: false,
-        help: 'Do not save/merge JSON results to disk.',
+        help: 'Do not save JSON results to disk.',
+      )
+      ..addFlag(
+        'merge',
+        negatable: true,
+        defaultsTo: false,
+        help:
+            'Merge results into an existing output JSON file instead of '
+            'overwriting it. Pass --no-merge to override defaults.merge in '
+            'bench_press.yaml.',
       )
       ..addOption(
         'trials',
@@ -451,9 +460,15 @@ final class RunCommand({
       attachRunProvenance(suite, provenance),
       hasFailures: hasFailures,
       configuredOutput: config.defaults.output,
+      merge: _resolveRunMerge(config),
       threshold: threshold,
     );
   }
+
+  bool _resolveRunMerge(BenchPressConfig config) =>
+      argResults!.wasParsed('merge')
+      ? argResults!.flag('merge')
+      : config.defaults.merge;
 
   ({int? trials, int? maxTrials}) _resolveTrialCounts(BenchPressConfig config) {
     final trialsStr = argResults!.option('trials');
@@ -509,6 +524,7 @@ final class RunCommand({
     BenchmarkSuiteResult suite, {
     required bool hasFailures,
     required String configuredOutput,
+    required bool merge,
     required double threshold,
   }) {
     final noSave = argResults!.flag('no-save');
@@ -516,7 +532,12 @@ final class RunCommand({
         argResults!.option('save') ??
         argResults!.option('output') ??
         expandHomeDirectory(configuredOutput);
-    final finalSuite = !noSave ? suite.mergeAndSave(File(outputPath)) : suite;
+    final finalSuite = persistSuiteResults(
+      suite,
+      outputFile: File(outputPath),
+      noSave: noSave,
+      merge: merge,
+    );
 
     final format = argResults!.option('format')!;
     final title = argResults!.option('title');
@@ -910,6 +931,127 @@ String expandHomeDirectory(String path) {
   final home =
       Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
   return home == null ? path : path.replaceFirst('~', home);
+}
+
+const Duration _mergeTimestampSkewThreshold = Duration(hours: 24);
+
+/// Persists [suite] to [outputFile] by overwriting cleanly or merging into an
+/// existing telemetry file when [merge] is `true`.
+///
+/// Skips all disk I/O when [noSave] is `true`. When merging into a valid
+/// existing file that retains untouched cells, passes a diagnostic warning to
+/// [onWarning] (defaulting to `stderr.writeln`). Corrupt existing files fall
+/// back cleanly to overwriting.
+@visibleForTesting
+BenchmarkSuiteResult persistSuiteResults(
+  BenchmarkSuiteResult suite, {
+  required File outputFile,
+  required bool noSave,
+  required bool merge,
+  void Function(String) onWarning = _writeStderr,
+}) {
+  if (noSave) return suite;
+  if (!merge || !outputFile.existsSync()) {
+    suite.saveToFile(outputFile);
+    return suite;
+  }
+
+  final BenchmarkSuiteResult existing;
+  try {
+    existing = BenchmarkSuiteResult.loadFromFile(outputFile);
+  } on FileSystemException {
+    rethrow;
+  } on Object {
+    suite.saveToFile(outputFile);
+    return suite;
+  }
+
+  final warning = formatMergeWarning(
+    existing: existing,
+    incoming: suite,
+    outputPath: outputFile.path,
+  );
+  if (warning != null) {
+    onWarning(warning);
+  }
+
+  final merged = existing.deepMerge(suite);
+  merged.saveToFile(outputFile);
+  return merged;
+}
+
+void _writeStderr(String message) => stderr.writeln(message);
+
+/// Returns a warning message when merging [incoming] into [existing] retains
+/// untouched cells from [existing], or `null` when every existing cell is
+/// replaced.
+///
+/// Flags mismatches in `dart_version`, `os`, `arch`, and `cpu` (skipping any
+/// field where either side is `null` or `'unknown'` and ignoring
+/// `EnvironmentInfo.extra`), plus `timestamp` skew exceeding 24 hours.
+@visibleForTesting
+String? formatMergeWarning({
+  required BenchmarkSuiteResult existing,
+  required BenchmarkSuiteResult incoming,
+  required String outputPath,
+}) {
+  final incomingKeys = {for (final b in incoming.benchmarks) b.key};
+  final existingKeys = {for (final b in existing.benchmarks) b.key};
+  final retainedCount = existingKeys.difference(incomingKeys).length;
+  if (retainedCount == 0) return null;
+
+  final cellWord = retainedCount == 1 ? 'cell' : 'cells';
+  final buffer = StringBuffer(
+    'Warning: Merging into "$outputPath" retained $retainedCount untouched '
+    '$cellWord from a prior run. Omit --merge (or pass --no-merge) to write '
+    'a clean file.',
+  );
+
+  final mismatches = _describeMergeMismatches(existing, incoming);
+  if (mismatches.isNotEmpty) {
+    buffer.write(' Environment/timestamp mismatch: ${mismatches.join('; ')}.');
+  }
+  return buffer.toString();
+}
+
+List<String> _describeMergeMismatches(
+  BenchmarkSuiteResult existing,
+  BenchmarkSuiteResult incoming,
+) {
+  final oldEnv = existing.environment;
+  final newEnv = incoming.environment;
+  final mismatches = <String>[
+    ?_compareEnvField('dart_version', oldEnv.dartVersion, newEnv.dartVersion),
+    ?_compareEnvField('os', oldEnv.os, newEnv.os),
+    ?_compareEnvField('arch', oldEnv.arch, newEnv.arch),
+    ?_compareEnvField('cpu', oldEnv.cpu, newEnv.cpu),
+  ];
+
+  final skew = incoming.timestamp.difference(existing.timestamp).abs();
+  if (skew > _mergeTimestampSkewThreshold) {
+    mismatches.add(
+      'timestamp (${existing.timestamp.toUtc().toIso8601String()} vs '
+      '${incoming.timestamp.toUtc().toIso8601String()}, '
+      '${_formatMergeDuration(skew)} apart)',
+    );
+  }
+  return mismatches;
+}
+
+String? _compareEnvField(String label, String? oldValue, String? newValue) {
+  if (!_isKnownEnvValue(oldValue) || !_isKnownEnvValue(newValue)) return null;
+  if (oldValue == newValue) return null;
+  return '$label ("$oldValue" vs "$newValue")';
+}
+
+bool _isKnownEnvValue(String? value) =>
+    value != null && value.isNotEmpty && value != 'unknown';
+
+String _formatMergeDuration(Duration duration) {
+  final days = duration.inDays;
+  final remainingHours = duration.inHours.remainder(24);
+  if (remainingHours == 0) return '${days}d';
+  return '${days}d ${remainingHours}h';
 }
 
 typedef _CompiledCell = ({

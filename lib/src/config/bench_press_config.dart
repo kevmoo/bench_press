@@ -50,6 +50,7 @@ class DefaultsConfig({
   final int processes = 1,
   final double threshold = 0.0,
   final String output = defaultTelemetryFileName,
+  final bool merge = false,
   required final bool isolateMode,
 }) {
   static DefaultsConfig fromYaml(YamlMap? map) {
@@ -60,6 +61,7 @@ class DefaultsConfig({
         maxTrials: null,
         processes: 1,
         threshold: 0.0,
+        merge: false,
         isolateMode: false,
       );
     }
@@ -112,6 +114,7 @@ class DefaultsConfig({
       processes: processes,
       threshold: threshold,
       output: _parseOutput(map.nodes['output']),
+      merge: _parseMerge(map.nodes['merge']),
       isolateMode: isolateMode,
     );
   }
@@ -157,6 +160,13 @@ class DefaultsConfig({
     final value = node.value;
     if (value is String && value.isNotEmpty) return value;
     throw SourceSpanException('output must be a non-empty string.', node.span);
+  }
+
+  static bool _parseMerge(YamlNode? node) {
+    if (node == null) return false;
+    final value = node.value;
+    if (value is bool) return value;
+    throw SourceSpanException('merge must be a boolean.', node.span);
   }
 }
 

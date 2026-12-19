@@ -1,5 +1,12 @@
 ## 0.4.3-wip
 
+- **Breaking (behavioral)**: `bench_press run` now overwrites the output JSON
+  file cleanly by default instead of merging into prior results, preventing
+  removed or renamed benchmark cells from persisting silently across runs. Pass
+  `--merge` (or set `defaults.merge: true` in `bench_press.yaml`, overridable
+  via `--no-merge`) to retain untouched cells from an existing file; merging
+  emits a `stderr` warning whenever prior cells are carried over and flags
+  mismatched environments or timestamps more than 24 hours apart.
 - Aligned default web compiler optimization flags with `flutter build web`
   release mode (`-O4` for JS and `-O2` for Wasm; AOT/JIT remain unflagged),
   allowed user-supplied `-O*` / `--optimization-level` flags via
