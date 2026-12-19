@@ -95,6 +95,7 @@ void main() {
         '--trials',
         '1',
         '--force-run',
+        '--merge',
         '--fail-on-unstable',
         '-o',
         resultsFile.path,
@@ -620,6 +621,79 @@ matrix:
           'b.json',
         ]);
         check(diffCode).equals(64);
+      },
+    );
+
+    test(
+      'run --merge warns on stderr for retained stale cells and env mismatch, '
+      'while default overwrite stays silent',
+      () async {
+        final benchFile = writeSyncBenchmark(
+          fileName: 'merge_warn_bench.dart',
+          className: 'MergeWarnBench',
+          name: 'fresh_cli_bench',
+          body: 'Blackhole.consume(1);',
+        );
+        final resultsFile = File(d.path('merge_warn_results.json'));
+        createSampleSuite(
+          benchmarks: [createSampleEntry(name: 'stale_cli_bench')],
+          timestamp: '2020-01-01T00:00:00.000Z',
+          environment: const EnvironmentInfo(
+            dartVersion: '2.0.0',
+            os: 'linux',
+            arch: 'x64',
+          ),
+        ).saveToFile(resultsFile);
+
+        final mergeResult = await Process.run('dart', [
+          'run',
+          'bin/bench_press.dart',
+          'run',
+          '-t',
+          'jit',
+          '--trials',
+          '1',
+          '--force-run',
+          '--merge',
+          '-o',
+          resultsFile.path,
+          benchFile.path,
+        ]);
+
+        check(mergeResult.exitCode).equals(0);
+        check(mergeResult.stderr.toString())
+          ..contains('retained 1 untouched cell')
+          ..contains('--no-merge')
+          ..contains('dart_version')
+          ..contains('timestamp');
+        check(
+          BenchmarkSuiteResult.loadFromFile(resultsFile).benchmarks
+              .map((b) => b.name)
+              .toList(),
+        ).deepEquals(['fresh_cli_bench', 'stale_cli_bench']);
+
+        final overwriteResult = await Process.run('dart', [
+          'run',
+          'bin/bench_press.dart',
+          'run',
+          '-t',
+          'jit',
+          '--trials',
+          '1',
+          '--force-run',
+          '-o',
+          resultsFile.path,
+          benchFile.path,
+        ]);
+
+        check(overwriteResult.exitCode).equals(0);
+        check(overwriteResult.stderr.toString())
+            .not(.it()..contains('Merging into'));
+        check(
+          BenchmarkSuiteResult.loadFromFile(resultsFile).benchmarks
+              .map((b) => b.name)
+              .toList(),
+        ).deepEquals(['fresh_cli_bench']);
       },
     );
   });

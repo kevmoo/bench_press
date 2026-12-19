@@ -720,5 +720,322 @@ matrix:
         check(suite.benchmarks.single.samples).equals(8);
       },
     );
+
+    test(
+      'run overwrites stale cells by default and retains them with --merge',
+      () async {
+        final outputFile = File(d.path('merge_behavior.json'));
+        final benchFile = writeSyncBenchmark(
+          subDir: 'benchmark',
+          fileName: 'fresh_bench.dart',
+          className: 'FreshBenchmark',
+          name: 'fresh_workload',
+          body: 'Blackhole.consume(42);',
+        );
+
+        createSampleSuite(
+          benchmarks: [createSampleEntry(name: 'stale_variant')],
+        ).saveToFile(outputFile);
+
+        final runner = BenchPressCommandRunner();
+        final overwriteCode = await runner.run([
+          'run',
+          '-t',
+          'jit',
+          '--trials',
+          '1',
+          '--force-run',
+          '-o',
+          outputFile.path,
+          benchFile.path,
+        ]);
+        check(overwriteCode).equals(ExitCode.success.code);
+        check(
+          BenchmarkSuiteResult.loadFromFile(outputFile).benchmarks
+              .map((b) => b.name)
+              .toList(),
+        ).deepEquals(['fresh_workload']);
+
+        createSampleSuite(
+          benchmarks: [createSampleEntry(name: 'stale_variant')],
+        ).saveToFile(outputFile);
+
+        final mergeCode = await runner.run([
+          'run',
+          '-t',
+          'jit',
+          '--trials',
+          '1',
+          '--force-run',
+          '--merge',
+          '-o',
+          outputFile.path,
+          benchFile.path,
+        ]);
+        check(mergeCode).equals(ExitCode.success.code);
+        check(
+          BenchmarkSuiteResult.loadFromFile(outputFile).benchmarks
+              .map((b) => b.name)
+              .toList(),
+        ).deepEquals(['fresh_workload', 'stale_variant']);
+      },
+    );
+
+    test('run honors defaults.merge with --merge/--no-merge overrides and '
+        '--no-save skips disk I/O', () async {
+      final outputFile = File(d.path('defaults_merge.json'));
+      final mergeTrueConfig = writeBenchPressYaml('''
+defaults:
+  output: ${outputFile.path}
+  merge: true
+''');
+      final benchFile = writeSyncBenchmark(
+        subDir: 'benchmark',
+        fileName: 'cfg_merge_bench.dart',
+        className: 'CfgMergeBenchmark',
+        name: 'active_workload',
+        body: 'Blackhole.consume(7);',
+      );
+
+      void seedStale() {
+        createSampleSuite(benchmarks: [createSampleEntry(name: 'stale_cell')])
+            .saveToFile(outputFile);
+      }
+
+      List<String> args(String configPath, List<String> extra) => [
+        'run',
+        '-c',
+        configPath,
+        '-t',
+        'jit',
+        '--trials',
+        '1',
+        '--force-run',
+        ...extra,
+        benchFile.path,
+      ];
+
+      // defaults.merge: true retains prior cells.
+      seedStale();
+      check(await BenchPressCommandRunner().run(args(mergeTrueConfig.path, [])))
+          .equals(ExitCode.success.code);
+      check(
+        BenchmarkSuiteResult.loadFromFile(outputFile).benchmarks
+            .map((b) => b.name)
+            .toList(),
+      ).deepEquals(['active_workload', 'stale_cell']);
+
+      // --no-merge overrides defaults.merge: true.
+      seedStale();
+      check(
+        await BenchPressCommandRunner().run(
+          args(mergeTrueConfig.path, ['--no-merge']),
+        ),
+      ).equals(ExitCode.success.code);
+      check(
+        BenchmarkSuiteResult.loadFromFile(outputFile).benchmarks
+            .map((b) => b.name)
+            .toList(),
+      ).deepEquals(['active_workload']);
+
+      // --merge overrides defaults.merge: false.
+      final mergeFalseConfig = File(d.path('merge_false.yaml'))
+        ..writeAsStringSync('''
+defaults:
+  output: ${outputFile.path}
+  merge: false
+''');
+      seedStale();
+      check(
+        await BenchPressCommandRunner().run(
+          args(mergeFalseConfig.path, ['--merge']),
+        ),
+      ).equals(ExitCode.success.code);
+      check(
+        BenchmarkSuiteResult.loadFromFile(outputFile).benchmarks
+            .map((b) => b.name)
+            .toList(),
+      ).deepEquals(['active_workload', 'stale_cell']);
+
+      // --no-save skips writing even when --merge is passed.
+      final untouchedFile = File(d.path('untouched.json'));
+      check(
+        await BenchPressCommandRunner().run(
+          args(mergeTrueConfig.path, [
+            '--no-save',
+            '--merge',
+            '-o',
+            untouchedFile.path,
+          ]),
+        ),
+      ).equals(ExitCode.success.code);
+      check(untouchedFile.existsSync()).isFalse;
+    });
+
+    test('formatMergeWarning reports retained cells, environment mismatches, '
+        'and timestamp skew while skipping unknown/null/extra', () {
+      final existing = createSampleSuite(
+        benchmarks: [
+          createSampleEntry(name: 'replaced'),
+          createSampleEntry(name: 'retained_a'),
+          createSampleEntry(name: 'retained_b'),
+        ],
+        timestamp: '2026-08-30T00:00:00.000Z',
+        environment: const EnvironmentInfo(
+          dartVersion: '3.14.0',
+          os: 'linux',
+          arch: 'x64',
+          cpu: 'AMD EPYC',
+          extra: {'host_check': 'old', 'js_engine': 'node 22'},
+        ),
+      );
+
+      // 0 retained cells -> silent even when environment and timestamp differ.
+      final fullReplacement = createSampleSuite(
+        benchmarks: [
+          createSampleEntry(name: 'replaced'),
+          createSampleEntry(name: 'retained_a'),
+          createSampleEntry(name: 'retained_b'),
+        ],
+        timestamp: '2026-09-10T00:00:00.000Z',
+        environment: const EnvironmentInfo(
+          dartVersion: '3.15.0',
+          os: 'macos',
+          arch: 'arm64',
+          cpu: 'Apple M4',
+        ),
+      );
+      check(
+        formatMergeWarning(
+          existing: existing,
+          incoming: fullReplacement,
+          outputPath: 'benchmark_results.json',
+        ),
+      ).isNull;
+
+      // Retained cells with matching environment, different extra, and <= 24h
+      // timestamp skew -> warns on count only.
+      final exactBoundary = createSampleSuite(
+        benchmarks: [createSampleEntry(name: 'replaced')],
+        timestamp: '2026-08-31T00:00:00.000Z',
+        environment: const EnvironmentInfo(
+          dartVersion: '3.14.0',
+          os: 'linux',
+          arch: 'x64',
+          cpu: 'AMD EPYC',
+          extra: {'host_check': 'new', 'js_engine': 'node 24'},
+        ),
+      );
+      final countOnlyWarning = formatMergeWarning(
+        existing: existing,
+        incoming: exactBoundary,
+        outputPath: 'benchmark_results.json',
+      );
+      check(countOnlyWarning).isNotNull()
+        ..contains('2 untouched cells')
+        ..contains('--no-merge')
+        ..not(.it()..contains('mismatch'));
+
+      // Singular cell + unknown/null environment fields skipped.
+      final unknownEnv = createSampleSuite(
+        benchmarks: [
+          createSampleEntry(name: 'replaced'),
+          createSampleEntry(name: 'retained_a'),
+        ],
+        timestamp: '2026-08-30T12:00:00.000Z',
+        environment: const EnvironmentInfo(
+          dartVersion: 'unknown',
+          os: 'unknown',
+          arch: 'unknown',
+        ),
+      );
+      final unknownWarning = formatMergeWarning(
+        existing: existing,
+        incoming: unknownEnv,
+        outputPath: 'benchmark_results.json',
+      );
+      check(unknownWarning).isNotNull()
+        ..contains('1 untouched cell ')
+        ..not(.it()..contains('mismatch'));
+
+      // Mismatched dart_version, os, arch, cpu, and > 24h timestamp skew.
+      final mismatched = createSampleSuite(
+        benchmarks: [createSampleEntry(name: 'replaced')],
+        timestamp: '2026-09-01T03:00:00.000Z',
+        environment: const EnvironmentInfo(
+          dartVersion: '3.15.0',
+          os: 'macos',
+          arch: 'arm64',
+          cpu: 'Apple M4',
+        ),
+      );
+      final mismatchWarning = formatMergeWarning(
+        existing: existing,
+        incoming: mismatched,
+        outputPath: 'benchmark_results.json',
+      );
+      check(mismatchWarning).isNotNull()
+        ..contains('2 untouched cells')
+        ..contains('dart_version ("3.14.0" vs "3.15.0")')
+        ..contains('os ("linux" vs "macos")')
+        ..contains('arch ("x64" vs "arm64")')
+        ..contains('cpu ("AMD EPYC" vs "Apple M4")')
+        ..contains('timestamp (')
+        ..contains('2d 3h apart');
+
+      // Reverse timestamp skew of exact whole days (existing newer than
+      // incoming).
+      final earlierIncoming = createSampleSuite(
+        benchmarks: [createSampleEntry(name: 'replaced')],
+        timestamp: '2026-08-28T00:00:00.000Z',
+        environment: existing.environment,
+      );
+      check(
+          formatMergeWarning(
+            existing: existing,
+            incoming: earlierIncoming,
+            outputPath: 'benchmark_results.json',
+          ),
+        ).isNotNull()
+        ..contains('timestamp (')
+        ..contains('2d apart');
+    });
+
+    test('persistSuiteResults falls back cleanly on corrupt JSON and skips '
+        'warnings when creating a new file', () {
+      final warnings = <String>[];
+      final incoming = createSampleSuite(
+        benchmarks: [createSampleEntry(name: 'fresh')],
+      );
+
+      final corruptFile = File(d.path('corrupt.json'))
+        ..writeAsStringSync('{ invalid json');
+      final fromCorrupt = persistSuiteResults(
+        incoming,
+        outputFile: corruptFile,
+        noSave: false,
+        merge: true,
+        onWarning: warnings.add,
+      );
+      check(warnings).isEmpty;
+      check(fromCorrupt.benchmarks.map((b) => b.name).toList())
+          .deepEquals(['fresh']);
+      check(
+        BenchmarkSuiteResult.loadFromFile(corruptFile).benchmarks
+            .map((b) => b.name)
+            .toList(),
+      ).deepEquals(['fresh']);
+
+      final newFile = File(d.path('brand_new.json'));
+      persistSuiteResults(
+        incoming,
+        outputFile: newFile,
+        noSave: false,
+        merge: true,
+        onWarning: warnings.add,
+      );
+      check(warnings).isEmpty;
+      check(newFile.existsSync()).isTrue;
+    });
   });
 }

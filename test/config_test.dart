@@ -121,6 +121,37 @@ matrix:
       }
     });
 
+    test('reads defaults.merge, falling back to false', () {
+      expect(
+        BenchPressConfig.fromYaml('defaults:\n  merge: true\n').defaults.merge,
+        isTrue,
+      );
+      expect(
+        BenchPressConfig.fromYaml('defaults:\n  merge: false\n').defaults.merge,
+        isFalse,
+      );
+      expect(
+        BenchPressConfig.fromYaml('defaults:\n  trials: 5\n').defaults.merge,
+        isFalse,
+      );
+      expect(
+        BenchPressConfig.fromYaml('matrix:\n  axes:\n    sdk: [stock]\n')
+            .defaults
+            .merge,
+        isFalse,
+      );
+    });
+
+    test('rejects a defaults.merge that is not a boolean', () {
+      for (final value in ['', "'true'", '1', 'yes']) {
+        expect(
+          () => BenchPressConfig.fromYaml('defaults:\n  merge: $value\n'),
+          throwsA(isA<SourceSpanException>()),
+          reason: 'merge: $value',
+        );
+      }
+    });
+
     test('ignores a leftover matrix.entrypoints key', () {
       final config = BenchPressConfig.fromYaml('''
 matrix:

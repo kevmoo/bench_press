@@ -1,5 +1,12 @@
 ## 0.4.3-wip
 
+- **Breaking (behavioral)**: `bench_press run` now overwrites the output JSON
+  file cleanly by default instead of merging into prior results, preventing
+  removed or renamed benchmark cells from persisting silently across runs. Pass
+  `--merge` (or set `defaults.merge: true` in `bench_press.yaml`, overridable
+  via `--no-merge`) to retain untouched cells from an existing file; merging
+  emits a `stderr` warning whenever prior cells are carried over and flags
+  mismatched environments or timestamps more than 24 hours apart.
 - Added opt-in early stopping (`--stop-at-ci <fraction>` on `bench_press run`
   and benchmark entrypoints, and `BenchmarkConfig.stopAtCi`). Once a cell has at
   least 8 trials, collection stops as soon as the 95% CI half-width

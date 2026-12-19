@@ -177,6 +177,10 @@ dart run bench_press run --pin-cpu 2 -t jit,aot
 # Bypass compiled artifact caching or specify custom Web/Wasm runners
 dart run bench_press run --no-cache -t wasm --d8-path /path/to/d8 --node-path /path/to/node
 
+# Merge results into an existing output JSON file instead of overwriting cleanly
+# (pass --no-merge to override defaults.merge: true in bench_press.yaml)
+dart run bench_press run --merge -t wasm -o benchmark_results.json
+
 # Fast validation smoke test (1 warmup, 1 trial across targets)
 dart run bench_press validate
 
@@ -220,6 +224,9 @@ defaults:
   isolate_mode: false
   # Default output path for `run` and `run --diff` (supports leading `~`).
   output: benchmark_results.json
+  # Overwrite output JSON cleanly by default; set true (or pass --merge) to
+  # merge into prior results. Pass --no-merge to override.
+  merge: false
 
 matrix:
   baseline:
