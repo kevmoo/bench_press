@@ -33,6 +33,10 @@ abstract class Benchmark(
   BenchmarkResult report() => BenchmarkRunner.run(this);
 
   /// Convenience factory forwarding to [BenchmarkGroup.compare].
+  ///
+  /// Each callback's return value (including `null` from `void` callbacks) is
+  /// unconditionally passed to [Blackhole.consume]; see [BenchmarkVariant] for
+  /// return and large-object retention guidance.
   static BenchmarkGroup compare({
     required String name,
     required (String, dynamic Function()) baseline,
@@ -52,6 +56,10 @@ abstract class Benchmark(
   );
 
   /// Convenience factory forwarding to [BenchmarkGroup.matrix].
+  ///
+  /// Each callback's return value (including `null` from `void` callbacks) is
+  /// unconditionally passed to [Blackhole.consume]; see [BenchmarkVariant] for
+  /// return and large-object retention guidance.
   static BenchmarkMatrix<T> matrix<T>({
     required Iterable<T> cases,
     required String Function(T caseItem) name,
@@ -101,6 +109,17 @@ abstract class AsyncBenchmark(
 }
 
 /// Compositional multi-algorithm comparison variant.
+///
+/// Both [executeSync] and [executeAsync] unconditionally pass the return value
+/// of `action` (including `null` from `void` callbacks, awaiting [Future]s when
+/// async) to [Blackhole.consume]. Return the value or scalar to consume rather
+/// than calling [Blackhole.consume] manually inside a `void` callback—otherwise
+/// each iteration double-consumes `(value, null)`, wasting slots while still
+/// pinning up to 4 live references in the 8-slot buffer.
+///
+/// Avoid returning large object graphs directly, because [Blackhole.consume]
+/// retains up to 8 live references simultaneously until the post-batch drain;
+/// return a cheap scalar summary (such as `result.length`) instead.
 final class BenchmarkVariant(
   final String name,
   final dynamic Function() action, {
@@ -112,7 +131,8 @@ final class BenchmarkVariant(
   final Throughput? throughput,
 }) {
   /// Executes the variant action, awaiting asynchronous [Future] returns safely
-  /// without dynamic casting errors.
+  /// without dynamic casting errors, and unconditionally passes the resolved
+  /// value (including `null`) to [Blackhole.consume].
   Future<void> executeAsync() async {
     final result = action();
     if (result is Future) {
@@ -122,7 +142,8 @@ final class BenchmarkVariant(
     }
   }
 
-  /// Executes the variant synchronously.
+  /// Executes the variant synchronously and unconditionally passes the return
+  /// value (including `null`) to [Blackhole.consume].
   void executeSync() {
     Blackhole.consume(action());
   }
@@ -157,6 +178,11 @@ final class BenchmarkGroup(
   );
 
   /// Declarative matrix comparison builder.
+  ///
+  /// Each callback's return value (including `null` from `void` callbacks) is
+  /// unconditionally passed to [Blackhole.consume]; return the value (or a
+  /// cheap scalar for large object graphs) rather than calling
+  /// [Blackhole.consume] inside a `void` callback. See [BenchmarkVariant].
   static BenchmarkGroup compare({
     required String name,
     required (String, dynamic Function()) baseline,
@@ -194,6 +220,11 @@ final class BenchmarkGroup(
 
   /// Parameterized matrix group builder to benchmark competing implementations
   /// across multiple cases or datasets without repetitive boilerplate.
+  ///
+  /// Each callback's return value (including `null` from `void` callbacks) is
+  /// unconditionally passed to [Blackhole.consume]; return the value (or a
+  /// cheap scalar for large object graphs) rather than calling
+  /// [Blackhole.consume] inside a `void` callback. See [BenchmarkVariant].
   static BenchmarkMatrix<T> matrix<T>({
     required Iterable<T> cases,
     required String Function(T caseItem) name,
