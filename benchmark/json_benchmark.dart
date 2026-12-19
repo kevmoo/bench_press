@@ -72,17 +72,15 @@ final BenchmarkGroup jsonSerializationGroup = BenchmarkGroup(
   [
     BenchmarkVariant(
       'dart_convert',
-      () {
-        final encoded = jsonEncode(_sampleMap);
-        Blackhole.consume(encoded);
-      },
+      () => jsonEncode(_sampleMap),
       isBaseline: true,
       throughput: Throughput.bytes(_sampleJsonString.length),
     ),
-    BenchmarkVariant('custom_buffer', () {
-      final encoded = _sampleUser.toCustomJson();
-      Blackhole.consume(encoded);
-    }, throughput: Throughput.bytes(_sampleJsonString.length)),
+    BenchmarkVariant(
+      'custom_buffer',
+      () => _sampleUser.toCustomJson(),
+      throughput: Throughput.bytes(_sampleJsonString.length),
+    ),
   ],
 );
 
@@ -92,17 +90,13 @@ final BenchmarkGroup jsonDeserializationGroup = BenchmarkGroup(
   [
     BenchmarkVariant(
       'dart_convert',
-      () {
-        final decoded = jsonDecode(_sampleJsonString);
-        Blackhole.consume(decoded);
-      },
+      () => jsonDecode(_sampleJsonString),
       isBaseline: true,
       throughput: Throughput.bytes(_sampleJsonString.length),
     ),
     BenchmarkVariant('typed_model', () {
       final map = jsonDecode(_sampleJsonString) as Map<String, Object?>;
-      final user = UserProfile.fromJson(map);
-      Blackhole.consume(user);
+      return UserProfile.fromJson(map);
     }, throughput: Throughput.bytes(_sampleJsonString.length)),
   ],
 );

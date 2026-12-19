@@ -27,8 +27,9 @@ final class UnprotectedDeadCodeBenchmark() extends Benchmark {
 /// [Blackhole] stores the result into an opaque 8-slot static array with
 /// backend-specific inlining pragmas (`@pragma('vm:prefer-inline')`,
 /// `@pragma('wasm:prefer-inline')`, `@pragma('dart2js:prefer-inline')`).
-/// The compiler is forced to retain the full computation without incurring
-/// per-iteration heap allocations.
+/// The compiler is forced to retain the full computation without allocating
+/// sink wrapper objects (note: primitives such as `int` may still box on
+/// `dart2wasm` or as VM `Mint` when stored in `List<Object?>`).
 final class ProtectedBlackholeBenchmark() extends Benchmark {
   this : super('dce/protected_blackhole');
 

@@ -51,7 +51,10 @@ for (var i = 0; i < count; i++) {
 
 #### Mechanical Implementation
 
-`Blackhole` implements an opaque, non-allocating static sink:
+`Blackhole` implements an opaque, pre-allocated static sink that avoids
+per-iteration heap allocations for object references and VM Smis (primitives
+such as `double`, VM `Mint`, and `dart2wasm` `int` may still box when stored in
+`List<Object?>`):
 
 1. **8-Slot Cyclic Gray-Code Ring Buffer**: Values are written to an internal
    static array indexed via a 3-bit cyclic Gray code
@@ -69,8 +72,23 @@ for (var i = 0; i < count; i++) {
    specialized primitive overloads or eager hash computations inside the hot
    loop.
 4. **Terminal Drain**: `Blackhole.drain()` computes a position-coupled hash
-   (`Object.hash(_sink[i], i)`) across all sink slots and resets the state
-   between trials to guarantee clean memory isolation.
+   (`Object.hash(_sink[i], i)`) across all sink slots and clears each slot back
+   to `null` between batches without resetting the internal ring index
+   (`_index`).
+5. **Retention Window & Large Object Graphs**: Up to 8 references written to
+   `_sink` stay live simultaneously until `Blackhole.drain()` runs after
+   `stopwatch.stop()` at the end of each batch. Passing or returning
+   multi-megabyte object graphs directly can force Old-Space promotion and Major
+   GC pauses inside the timed loop; prefer a cheap scalar summary (such as
+   `result.length` or a checksum) for `no-retain` throughput, or store into a
+   single escaping static field for `retain-one`. References written during
+   calibration probes (`BenchmarkCalibrator`) or `BenchmarkVariant`'s initial
+   async probe are not drained immediately and remain in `_sink` until the first
+   `Blackhole.drain()` call. Likewise, `BenchmarkVariant` unconditionally passes
+   `action()`'s return value (including `null` from `void` callbacks) to
+   `Blackhole.consume`, so return the value directly rather than calling
+   `Blackhole.consume` inside a `void` closure (which double-consumes and still
+   pins up to 4 references).
 
 ---
 
