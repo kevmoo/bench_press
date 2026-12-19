@@ -945,7 +945,9 @@ BenchmarkSuiteResult persistSuiteResults(
   final BenchmarkSuiteResult existing;
   try {
     existing = BenchmarkSuiteResult.loadFromFile(outputFile);
-  } on FormatException {
+  } on FileSystemException {
+    rethrow;
+  } on Object {
     suite.saveToFile(outputFile);
     return suite;
   }

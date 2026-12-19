@@ -1026,6 +1026,19 @@ defaults:
             .toList(),
       ).deepEquals(['fresh']);
 
+      final wrongSchemaFile = File(d.path('wrong_schema.json'))
+        ..writeAsStringSync('{"version": "1", "benchmarks": [null]}');
+      final fromWrongSchema = persistSuiteResults(
+        incoming,
+        outputFile: wrongSchemaFile,
+        noSave: false,
+        merge: true,
+        onWarning: warnings.add,
+      );
+      check(warnings).isEmpty;
+      check(fromWrongSchema.benchmarks.map((b) => b.name).toList())
+          .deepEquals(['fresh']);
+
       final newFile = File(d.path('brand_new.json'));
       persistSuiteResults(
         incoming,
