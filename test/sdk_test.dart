@@ -329,6 +329,141 @@ void main() {
       check(env1 == env2).isFalse;
     });
   });
+
+  group('DartSdk JS/Wasm Engine Resolution & Version Probing', () {
+    test('resolveJsEngine honors node/d8 precedence consistently', () async {
+      const noneSdk = DartSdk(environment: {'PATH': ''});
+      check(noneSdk.resolveJsEngine()).isNull;
+
+      await d.dir('bin', [d.file('node', ''), d.file('d8', '')]).create();
+      final pathNode = p.normalize(File(d.path('bin/node')).absolute.path);
+      final pathD8 = p.normalize(File(d.path('bin/d8')).absolute.path);
+
+      final ambientSdk = DartSdk(environment: {'PATH': d.path('bin')});
+      final ambientEngine = ambientSdk.resolveJsEngine();
+      check(ambientEngine).isNotNull();
+      check(ambientEngine!.kind).equals(JsEngineKind.node);
+      check(ambientEngine.executable).equals(pathNode);
+
+      final preferD8Sdk = DartSdk(
+        customD8Path: pathD8,
+        environment: {'PATH': d.path('bin')},
+      );
+      final d8Engine = preferD8Sdk.resolveJsEngine();
+      check(d8Engine).isNotNull();
+      check(d8Engine!.kind).equals(JsEngineKind.d8);
+      check(d8Engine.executable).equals(pathD8);
+
+      final bothCustomSdk = DartSdk(
+        customD8Path: pathD8,
+        customNodePath: pathNode,
+        environment: {'PATH': ''},
+      );
+      final bothEngine = bothCustomSdk.resolveJsEngine();
+      check(bothEngine).isNotNull();
+      check(bothEngine!.kind).equals(JsEngineKind.node);
+      check(bothEngine.executable).equals(pathNode);
+
+      await d.dir('d8_only', [d.file('d8', '')]).create();
+      final d8OnlySdk = DartSdk(environment: {'PATH': d.path('d8_only')});
+      final fallbackEngine = d8OnlySdk.resolveJsEngine();
+      check(fallbackEngine).isNotNull();
+      check(fallbackEngine!.kind).equals(JsEngineKind.d8);
+    });
+
+    test('parseJsEngineVersion normalizes node and d8 output', () {
+      check(DartSdk.parseJsEngineVersion(JsEngineKind.node, 'v24.23.0\n'))
+          .equals('node v24.23.0');
+      check(
+        DartSdk.parseJsEngineVersion(
+          JsEngineKind.node,
+          '  v22.14.0-nightly.1  \n',
+        ),
+      ).equals('node v22.14.0-nightly.1');
+      check(DartSdk.parseJsEngineVersion(JsEngineKind.node, 'node v20.0.0\n'))
+          .equals('node v20.0.0');
+      check(DartSdk.parseJsEngineVersion(JsEngineKind.node, '')).isNull;
+      check(
+        DartSdk.parseJsEngineVersion(
+          JsEngineKind.node,
+          '<<<BENCH_PRESS_JSON_START>>>\n',
+        ),
+      ).isNull;
+
+      check(
+        DartSdk.parseJsEngineVersion(JsEngineKind.d8, 'V8 version 15.7.111\n'),
+      ).equals('d8 15.7.111');
+      check(
+        DartSdk.parseJsEngineVersion(
+          JsEngineKind.d8,
+          'V8 version 12.4.254.21 (candidate)\n',
+        ),
+      ).equals('d8 12.4.254.21 (candidate)');
+      check(DartSdk.parseJsEngineVersion(JsEngineKind.d8, '15.7.111\n'))
+          .equals('d8 15.7.111');
+      check(DartSdk.parseJsEngineVersion(JsEngineKind.d8, 'd8 15.7.111\n'))
+          .equals('d8 15.7.111');
+      check(
+        DartSdk.parseJsEngineVersion(JsEngineKind.d8, 'Usage: d8 [options]\n'),
+      ).isNull;
+    });
+
+    test(
+      'probeJsEngineVersion probes real node and fails soft on errors',
+      () async {
+        const sdk = DartSdk();
+        final nodeExe = sdk.nodeExecutable;
+        if (nodeExe != null) {
+          final version = await DartSdk.probeJsEngineVersion(
+            JsEngineKind.node,
+            nodeExe,
+          );
+          check(version).isNotNull().startsWith('node v');
+        }
+
+        final missing = await DartSdk.probeJsEngineVersion(
+          JsEngineKind.node,
+          d.path('missing_node_binary'),
+        );
+        check(missing).isNull;
+
+        if (!Platform.isWindows) {
+          final mockD8 = File(d.path('mock_d8'))
+            ..writeAsStringSync('''#!/bin/sh
+if [ "\$1" = "--version" ]; then
+  echo "V8 version 15.7.111"
+  exit 0
+fi
+exit 2
+''');
+          Process.runSync('chmod', ['+x', mockD8.path]);
+          final d8Version = await DartSdk.probeJsEngineVersion(
+            JsEngineKind.d8,
+            mockD8.path,
+          );
+          check(d8Version).equals('d8 15.7.111');
+
+          final failing = File(d.path('fail_node'))
+            ..writeAsStringSync('#!/bin/sh\necho "v24.0.0"\nexit 1\n');
+          Process.runSync('chmod', ['+x', failing.path]);
+          check(
+            await DartSdk.probeJsEngineVersion(JsEngineKind.node, failing.path),
+          ).isNull;
+
+          final hanging = File(d.path('hang_node'))
+            ..writeAsStringSync('#!/bin/sh\nexec sleep 10\n');
+          Process.runSync('chmod', ['+x', hanging.path]);
+          check(
+            await DartSdk.probeJsEngineVersion(
+              JsEngineKind.node,
+              hanging.path,
+              timeout: const Duration(milliseconds: 150),
+            ),
+          ).isNull;
+        }
+      },
+    );
+  });
 }
 
 Future<void> _createMockSdkInSandbox() async {

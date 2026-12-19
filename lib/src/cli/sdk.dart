@@ -1,6 +1,17 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+
+/// The resolved external JavaScript/WebAssembly host engine.
+enum JsEngineKind() {
+  /// Node.js runtime (`node`).
+  node,
+
+  /// V8 standalone shell (`d8`).
+  d8,
+}
 
 /// Represents a supported benchmark compilation and execution runtime target.
 enum TargetRuntime(
@@ -10,10 +21,11 @@ enum TargetRuntime(
   /// Dart VM Just-In-Time execution (standard `dart run` or in-isolate).
   jit('jit'),
 
-  /// Ahead-Of-Time native compiled executable (`dart compile exe -O3`).
+  /// Ahead-Of-Time native compiled executable (`dart compile exe`).
   aot('aot'),
 
-  /// WebAssembly Garbage Collection compiled artifact (`dart compile wasm`).
+  /// WebAssembly Garbage Collection compiled artifact
+  /// (`dart compile wasm -O2`).
   wasm('wasm'),
 
   /// JavaScript compiled artifact (`dart compile js -O4`).
@@ -288,6 +300,113 @@ final class const DartSdk({
 
   /// Whether a suitable JavaScript runner (Node.js or D8) is available.
   bool get hasJsRunner => nodeExecutable != null || d8Executable != null;
+
+  /// Resolves the active JS/Wasm host engine (`node` or `d8`) and its
+  /// executable path, honoring explicit `--d8-path` / `--node-path` precedence.
+  ///
+  /// Returns `null` if neither Node.js nor D8 is available.
+  ({JsEngineKind kind, String executable})? resolveJsEngine() {
+    final preferD8 = customD8Path != null && customNodePath == null;
+    final d8 = d8Executable;
+    if (d8 != null && preferD8) {
+      return (kind: JsEngineKind.d8, executable: d8);
+    }
+    final node = nodeExecutable;
+    if (node != null) {
+      return (kind: JsEngineKind.node, executable: node);
+    }
+    if (d8 != null) {
+      return (kind: JsEngineKind.d8, executable: d8);
+    }
+    return null;
+  }
+
+  static const Duration _defaultEngineProbeTimeout = Duration(seconds: 3);
+
+  static final RegExp _nodeVersionPattern = RegExp(
+    r'^(?:node\s+)?(v\d+(?:\.\d+)*(?:[-+][^\s]*)?)$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _d8VersionPattern = RegExp(
+    r'^(?:(?:d8|v8)\s+(?:version\s+)?)?(\d+(?:\.\d+)*(?:\s*\([^)]*\))?)$',
+    caseSensitive: false,
+  );
+
+  /// Parses raw version output from `node -v` or `d8 --version` into a
+  /// normalized identifier (e.g. `'node v24.23.0'` or `'d8 15.7.111'`),
+  /// returning `null` if [rawOutput] does not match a recognized version line.
+  static String? parseJsEngineVersion(JsEngineKind kind, String rawOutput) {
+    final firstLine = _firstNonEmptyLine(rawOutput);
+    if (firstLine == null) return null;
+    return switch (kind) {
+      JsEngineKind.node => _matchEngineVersion(
+        _nodeVersionPattern,
+        firstLine,
+        'node',
+      ),
+      JsEngineKind.d8 => _matchEngineVersion(
+        _d8VersionPattern,
+        firstLine,
+        'd8',
+      ),
+    };
+  }
+
+  static String? _firstNonEmptyLine(String rawOutput) {
+    for (final line in LineSplitter.split(rawOutput)) {
+      final trimmed = line.trim();
+      if (trimmed.isNotEmpty) return trimmed;
+    }
+    return null;
+  }
+
+  static String? _matchEngineVersion(
+    RegExp pattern,
+    String line,
+    String prefix,
+  ) {
+    final match = pattern.firstMatch(line);
+    if (match == null) return null;
+    return '$prefix ${match.group(1)!}';
+  }
+
+  /// Probes the version of a JS/Wasm host engine (`node -v` or
+  /// `d8 --version`), returning `null` on error, unrecognized output, or
+  /// timeout.
+  static Future<String?> probeJsEngineVersion(
+    JsEngineKind kind,
+    String executable, {
+    Duration timeout = _defaultEngineProbeTimeout,
+  }) async {
+    final args = switch (kind) {
+      JsEngineKind.node => const ['-v'],
+      JsEngineKind.d8 => const ['--version'],
+    };
+    Process? process;
+    try {
+      process = await Process.start(executable, args);
+      const decoder = Utf8Decoder(allowMalformed: true);
+      final stdoutFuture = process.stdout
+          .transform(decoder)
+          .join()
+          .catchError((Object _) => '');
+      final stderrFuture = process.stderr
+          .transform(decoder)
+          .join()
+          .catchError((Object _) => '');
+      unawaited(process.stdin.close().catchError((Object _) {}));
+      final exitCode = await process.exitCode.timeout(timeout);
+      final stdoutText = await stdoutFuture.timeout(timeout);
+      final stderrText = await stderrFuture.timeout(timeout);
+      if (exitCode != 0) return null;
+      final raw = stdoutText.trim().isNotEmpty ? stdoutText : stderrText;
+      return parseJsEngineVersion(kind, raw);
+    } on Object {
+      process?.kill();
+      return null;
+    }
+  }
 
   /// Checks whether prerequisites for executing [runtime] are satisfied.
   bool isRuntimeAvailable(TargetRuntime runtime) => switch (runtime) {

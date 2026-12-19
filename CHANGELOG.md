@@ -1,5 +1,12 @@
 ## 0.4.3-wip
 
+- Aligned default web compiler optimization flags with `flutter build web`
+  release mode (`-O4` for JS and `-O2` for Wasm; AOT/JIT remain unflagged),
+  allowed user-supplied `-O*` / `--optimization-level` flags via
+  `--compiler-flag` or `matrix.axes.flags` to override defaults cleanly, hashed
+  effective flags in the compilation cache manifest, and recorded effective
+  `compiler_flags` and detected `js_engine` (`node -v` / `d8 --version`) in
+  `EnvironmentInfo.extra` and Markdown report headers.
 - Added opt-in early stopping (`--stop-at-ci <fraction>` on `bench_press run`
   and benchmark entrypoints, and `BenchmarkConfig.stopAtCi`). Once a cell has at
   least 8 trials, collection stops as soon as the 95% CI half-width
