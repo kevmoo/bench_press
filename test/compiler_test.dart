@@ -335,5 +335,147 @@ void main() {
       check(result4.success).isTrue;
       check(result4.cacheHit).isFalse;
     });
+
+    test('effectiveFlags applies Flutter Web release defaults and deduplicates '
+        'explicit optimization overrides', () {
+      check(TargetCompiler.effectiveFlags(TargetRuntime.jit))
+          .deepEquals(const <String>[]);
+      check(TargetCompiler.effectiveFlags(TargetRuntime.jit, const ['-O2']))
+          .deepEquals(const <String>[]);
+      check(TargetCompiler.effectiveFlags(TargetRuntime.aot))
+          .deepEquals(const <String>[]);
+      check(
+        TargetCompiler.effectiveFlags(TargetRuntime.aot, const [
+          '--define=FOO=1',
+        ]),
+      ).deepEquals(const ['--define=FOO=1']);
+
+      // JS defaults to -O4, skips default when any -O* flag is present.
+      check(TargetCompiler.effectiveFlags(TargetRuntime.js))
+          .deepEquals(const ['-O4']);
+      check(TargetCompiler.effectiveFlags(TargetRuntime.js, const ['-O2']))
+          .deepEquals(const ['-O2']);
+      check(TargetCompiler.effectiveFlags(TargetRuntime.js, const ['-O0']))
+          .deepEquals(const ['-O0']);
+      check(
+        TargetCompiler.effectiveFlags(TargetRuntime.js, const ['-O2', '-O3']),
+      ).deepEquals(const ['-O2', '-O3']);
+      for (final nonOpt in const [
+        '--no-minify',
+        '--omit-implicit-checks',
+        '--trust-primitives',
+        '--lax-runtime-type-to-string',
+        '--omit-late-names',
+      ]) {
+        check(TargetCompiler.effectiveFlags(TargetRuntime.js, [nonOpt]))
+            .deepEquals(['-O4', nonOpt]);
+      }
+
+      // Wasm defaults to -O2, skips default on -O*, --optimization-level,
+      // and -E / --extra-compiler-option opt overrides.
+      check(TargetCompiler.effectiveFlags(TargetRuntime.wasm))
+          .deepEquals(const ['-O2']);
+      for (final wasmOverride in const <List<String>>[
+        ['-O4'],
+        ['-O', '4'],
+        ['--optimization-level=4'],
+        ['--optimization-level', '4'],
+        ['-E', '-O4'],
+        ['-E', '--optimization-level=4'],
+        ['--extra-compiler-option', '-O4'],
+        ['--extra-compiler-option=-O4'],
+        ['--extra-compiler-option=--optimization-level=4'],
+        ['-E-O4'],
+        ['-E=-O4'],
+        ['-O2', '-O4'],
+      ]) {
+        check(TargetCompiler.effectiveFlags(TargetRuntime.wasm, wasmOverride))
+            .deepEquals(wasmOverride);
+      }
+      for (final nonOpt in const <List<String>>[
+        ['--no-minify'],
+        ['-E', '--no-minify'],
+        ['--omit-implicit-checks'],
+        ['--trust-primitives'],
+        ['--lax-runtime-type-to-string'],
+        ['--omit-late-names'],
+        ['--define=FOO=-O4'],
+        ['-E'],
+      ]) {
+        check(TargetCompiler.effectiveFlags(TargetRuntime.wasm, nonOpt))
+            .deepEquals(['-O2', ...nonOpt]);
+      }
+    });
+
+    test('JS and Wasm compilation hash effective -O flags and invalidate cache '
+        'cleanly when overridden', () async {
+      final source = writeSyncBenchmark(
+        fileName: 'opt_cache_bench.dart',
+        className: 'OptCacheBench',
+        name: 'opt_cache_bench',
+        body: 'Blackhole.consume(7);',
+      );
+      const compiler = TargetCompiler();
+
+      final jsDir = Directory(d.path('js_opt_out'));
+      final jsDefault = await compiler.compile(
+        sourceFile: source,
+        runtime: TargetRuntime.js,
+        outputDir: jsDir,
+      );
+      check(jsDefault.success).isTrue;
+      check(jsDefault.cacheHit).isFalse;
+      check(jsDefault.compilerFlags).deepEquals(const ['-O4']);
+      final jsCacheKey = File('${jsDefault.artifactPath!}.cache_key');
+      check(jsCacheKey.readAsStringSync()).contains('flag:-O4');
+
+      final jsDefaultHit = await compiler.compile(
+        sourceFile: source,
+        runtime: TargetRuntime.js,
+        outputDir: jsDir,
+      );
+      check(jsDefaultHit.success).isTrue;
+      check(jsDefaultHit.cacheHit).isTrue;
+      check(jsDefaultHit.compilerFlags).deepEquals(const ['-O4']);
+
+      final jsO2 = await compiler.compile(
+        sourceFile: source,
+        runtime: TargetRuntime.js,
+        outputDir: jsDir,
+        compilerFlags: const ['-O2'],
+      );
+      check(jsO2.success).isTrue;
+      check(jsO2.cacheHit).isFalse;
+      check(jsO2.compilerFlags).deepEquals(const ['-O2']);
+      check(jsO2.stdout).not(.it()..contains('ignored due to preceding'));
+      check(jsCacheKey.readAsStringSync())
+        ..contains('flag:-O2')
+        ..not(.it()..contains('flag:-O4'));
+
+      final wasmDir = Directory(d.path('wasm_opt_out'));
+      final wasmDefault = await compiler.compile(
+        sourceFile: source,
+        runtime: TargetRuntime.wasm,
+        outputDir: wasmDir,
+      );
+      check(wasmDefault.success).isTrue;
+      check(wasmDefault.cacheHit).isFalse;
+      check(wasmDefault.compilerFlags).deepEquals(const ['-O2']);
+      final wasmCacheKey = File('${wasmDefault.artifactPath!}.cache_key');
+      check(wasmCacheKey.readAsStringSync()).contains('flag:-O2');
+
+      final wasmO4 = await compiler.compile(
+        sourceFile: source,
+        runtime: TargetRuntime.wasm,
+        outputDir: wasmDir,
+        compilerFlags: const ['-O4'],
+      );
+      check(wasmO4.success).isTrue;
+      check(wasmO4.cacheHit).isFalse;
+      check(wasmO4.compilerFlags).deepEquals(const ['-O4']);
+      check(wasmCacheKey.readAsStringSync())
+        ..contains('flag:-O4')
+        ..not(.it()..contains('flag:-O2'));
+    });
   });
 }

@@ -718,6 +718,196 @@ matrix:
         check(exitCode).equals(ExitCode.success.code);
         final suite = BenchmarkSuiteResult.loadFromFile(outputFile);
         check(suite.benchmarks.single.samples).equals(8);
+        check(suite.environment.extra.containsKey('js_engine')).isFalse;
+        check(suite.environment.extra.containsKey('compiler_flags')).isFalse;
+      },
+    );
+
+    test(
+      'RunProvenance caches engine probes, omits varying target flags, and '
+      'falls back to host EnvironmentInfo on unknown subprocess env',
+      () async {
+        await d.dir('engines', [d.file('node', ''), d.file('d8', '')]).create();
+        final nodePath = File(d.path('engines/node')).path;
+        final d8Path = File(d.path('engines/d8')).path;
+        final nodeSdk = DartSdk(
+          customNodePath: nodePath,
+          environment: {'PATH': ''},
+        );
+        final d8Sdk = DartSdk(customD8Path: d8Path, environment: {'PATH': ''});
+
+        final probed = <String>[];
+        final provenance = RunProvenance(
+          probeEngine: (kind, executable) async {
+            probed.add('${kind.name}:$executable');
+            return switch (kind) {
+              JsEngineKind.node => 'node v24.23.0',
+              JsEngineKind.d8 => 'd8 15.7.111',
+            };
+          },
+        );
+
+        const unknownEnv = EnvironmentInfo(
+          dartVersion: 'unknown',
+          os: 'unknown',
+          arch: 'unknown',
+          extra: {'existing': true},
+        );
+
+        // JIT and AOT skip JS engine probing; JIT is omitted from flags.
+        await provenance.recordExecutedCell(
+          runtime: TargetRuntime.jit,
+          compilerFlags: const [],
+          cellSdk: nodeSdk,
+          environment: unknownEnv,
+        );
+        await provenance.recordExecutedCell(
+          runtime: TargetRuntime.aot,
+          compilerFlags: const [],
+          cellSdk: nodeSdk,
+          environment: unknownEnv,
+        );
+        check(probed).isEmpty;
+
+        // Multiple JS/Wasm cells sharing Node only probe once.
+        await provenance.recordExecutedCell(
+          runtime: TargetRuntime.js,
+          compilerFlags: const ['-O4'],
+          cellSdk: nodeSdk,
+          environment: unknownEnv,
+        );
+        await provenance.recordExecutedCell(
+          runtime: TargetRuntime.wasm,
+          compilerFlags: const ['-O2'],
+          cellSdk: nodeSdk,
+          environment: unknownEnv,
+        );
+        check(probed.length).equals(1);
+
+        // Varying flags across matrix cells omits only the varying target.
+        await provenance.recordExecutedCell(
+          runtime: TargetRuntime.js,
+          compilerFlags: const ['-O2'],
+          cellSdk: d8Sdk,
+          environment: unknownEnv,
+        );
+        check(probed.length).equals(2);
+        check(provenance.resolvedCompilerFlags()).deepEquals({
+          'aot': const <String>[],
+          'wasm': const ['-O2'],
+        });
+        check(provenance.resolvedJsEngine).equals('d8 15.7.111, node v24.23.0');
+
+        const hostEnv = EnvironmentInfo(
+          dartVersion: '3.15.0 (host)',
+          os: 'linux',
+          arch: 'x64',
+          hostname: 'host-box',
+        );
+        final suite = createSampleSuite(
+          benchmarks: [createSampleEntry(target: 'wasm')],
+          environment: unknownEnv,
+        );
+        final enriched = attachRunProvenance(
+          suite,
+          provenance,
+          hostEnvironment: () => hostEnv,
+        );
+        check(enriched.environment.dartVersion).equals('3.15.0 (host)');
+        check(enriched.environment.os).equals('linux');
+        check(enriched.environment.arch).equals('x64');
+        check(enriched.environment.hostname).equals('host-box');
+        check(enriched.environment.extra['existing']).equals(true);
+        check(enriched.environment.extra['js_engine'])
+            .equals('d8 15.7.111, node v24.23.0');
+        check(enriched.environment.extra['compiler_flags'])
+            .isA<Map<String, Object?>>()
+            .deepEquals({
+              'aot': const <String>[],
+              'wasm': const ['-O2'],
+            });
+
+        // Preserves a prior native cell's known EnvironmentInfo over host
+        // fallback, and omits js_engine when probing returns null.
+        const nativeEnv = EnvironmentInfo(
+          dartVersion: '3.14.0-custom',
+          os: 'linux',
+          arch: 'arm64',
+          hostname: 'native-box',
+        );
+        final nullProbeProv = RunProvenance(probeEngine: (_, _) async => null);
+        await nullProbeProv.recordExecutedCell(
+          runtime: TargetRuntime.aot,
+          compilerFlags: const [],
+          cellSdk: nodeSdk,
+          environment: nativeEnv,
+        );
+        await nullProbeProv.recordExecutedCell(
+          runtime: TargetRuntime.js,
+          compilerFlags: const ['-O4'],
+          cellSdk: nodeSdk,
+          environment: unknownEnv,
+        );
+        final preserved = attachRunProvenance(
+          suite,
+          nullProbeProv,
+          hostEnvironment: () => hostEnv,
+        );
+        check(preserved.environment.dartVersion).equals('3.14.0-custom');
+        check(preserved.environment.arch).equals('arm64');
+        check(preserved.environment.extra.containsKey('js_engine')).isFalse;
+        check(preserved.environment.extra['compiler_flags'])
+            .isA<Map<String, Object?>>()
+            .deepEquals({
+              'aot': const <String>[],
+              'js': const ['-O4'],
+            });
+      },
+    );
+
+    test(
+      'run subcommand records compiler_flags, js_engine, and host environment '
+      'for JS runs with --compiler-flag override',
+      () async {
+        const sdk = DartSdk();
+        if (sdk.nodeExecutable == null) return;
+
+        final benchFile = writeSyncBenchmark(
+          subDir: 'benchmark',
+          fileName: 'js_prov_bench.dart',
+          className: 'JsProvBenchmark',
+          name: 'js_prov_workload',
+          body: 'Blackhole.consume(42);',
+        );
+        final outputFile = File(d.path('js_prov_results.json'));
+        final runner = BenchPressCommandRunner();
+
+        final exitCode = await runner.run([
+          'run',
+          '-t',
+          'js',
+          '--compiler-flag=-O2',
+          '--trials',
+          '1',
+          '--force-run',
+          '-o',
+          outputFile.path,
+          benchFile.path,
+        ]);
+
+        check(exitCode).equals(ExitCode.success.code);
+        final suite = BenchmarkSuiteResult.loadFromFile(outputFile);
+        check(suite.environment.dartVersion).not(.it()..equals('unknown'));
+        check(suite.environment.os).not(.it()..equals('unknown'));
+        check(suite.environment.arch).not(.it()..equals('unknown'));
+        check(suite.environment.extra['compiler_flags'])
+            .isA<Map<String, Object?>>()
+            .deepEquals({
+              'js': ['-O2'],
+            });
+        check(suite.environment.extra['js_engine'] as String?)
+            .isNotNull()
+            .startsWith('node v');
       },
     );
 

@@ -186,6 +186,9 @@ dart run bench_press run --pin-cpu 2 -t jit,aot
 # Bypass compiled artifact caching or specify custom Web/Wasm runners
 dart run bench_press run --no-cache -t wasm --d8-path /path/to/d8 --node-path /path/to/node
 
+# Override compiler flags (JS defaults to -O4, Wasm to -O2; matches flutter build web)
+dart run bench_press run -t js,wasm --compiler-flag=-O2
+
 # Merge results into an existing output JSON file instead of overwriting cleanly
 # (pass --no-merge to override defaults.merge: true in bench_press.yaml)
 dart run bench_press run --merge -t wasm -o benchmark_results.json
@@ -253,7 +256,10 @@ matrix:
 - **`axes.sdk`**: `'stock'` uses the ambient `dart` SDK; any other path
   (supporting leading `~`) overrides the SDK across all targets and fails fast
   if the directory or `bin/dart` binary is missing.
-- **`axes.flags`**: Space-separated flags passed to `dart compile`.
+- **`axes.flags`**: Space-separated flags passed to `dart compile` (JS defaults
+  to `-O4` and Wasm defaults to `-O2`, matching `flutter build web` release
+  mode; passing an `-O*` flag via `--compiler-flag` or `axes.flags` overrides
+  the default cleanly).
 - **`axes.runtime` (or `axes.target`)**: Overrides `defaults.targets` (`jit`,
   `aot`, `wasm`, `js`).
 - **`baseline`**: Marks the reference coordinate (defaults to the first entry of

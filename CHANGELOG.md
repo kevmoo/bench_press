@@ -7,6 +7,13 @@
   via `--no-merge`) to retain untouched cells from an existing file; merging
   emits a `stderr` warning whenever prior cells are carried over and flags
   mismatched environments or timestamps more than 24 hours apart.
+- Aligned default web compiler optimization flags with `flutter build web`
+  release mode (`-O4` for JS and `-O2` for Wasm; AOT/JIT remain unflagged),
+  allowed user-supplied `-O*` / `--optimization-level` flags via
+  `--compiler-flag` or `matrix.axes.flags` to override defaults cleanly, hashed
+  effective flags in the compilation cache manifest, and recorded effective
+  `compiler_flags` and detected `js_engine` (`node -v` / `d8 --version`) in
+  `EnvironmentInfo.extra` and Markdown report headers.
 - Fixed `dart2js` benchmarks quantizing to 1 ms under Node.js and D8 (where
   `window` is undefined, causing `Stopwatch` to fall back to `Date.now()`) by
   reading `globalThis.performance.now()` via `dart:js_interop` when the platform
