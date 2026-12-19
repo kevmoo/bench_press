@@ -23,6 +23,7 @@ abstract final class MarkdownReporter() {
       '**Environment**: Dart ${suite.environment.dartVersion} '
       '(${suite.environment.os}/${suite.environment.arch})  ',
     );
+    _writeEnvironmentExtras(buffer, suite.environment);
     buffer.writeln('**Total Benchmarks**: ${suite.benchmarks.length}');
     buffer.writeln();
 
@@ -71,6 +72,39 @@ abstract final class MarkdownReporter() {
 
     buffer.writeln(renderSummaryTable(suite, title: 'All Benchmarks'));
     return buffer.toString().trimRight();
+  }
+
+  static void _writeEnvironmentExtras(
+    StringBuffer buffer,
+    EnvironmentInfo environment,
+  ) {
+    final jsEngine = environment.extra['js_engine'];
+    if (jsEngine is String && jsEngine.trim().isNotEmpty) {
+      buffer.writeln('**JS/Wasm Engine**: ${jsEngine.trim()}  ');
+    }
+    final formattedFlags = _formatCompilerFlags(
+      environment.extra['compiler_flags'],
+    );
+    if (formattedFlags != null) {
+      buffer.writeln('**Compiler Flags**: $formattedFlags  ');
+    }
+  }
+
+  static String? _formatCompilerFlags(Object? raw) {
+    if (raw is! Map) return null;
+    final keys = raw.keys.whereType<String>().toList()..sort();
+    final parts = <String>[];
+    for (final target in keys) {
+      final value = raw[target];
+      if (value is! List) continue;
+      final flags = value
+          .whereType<String>()
+          .where((flag) => flag.isNotEmpty)
+          .toList();
+      if (flags.isEmpty) continue;
+      parts.add('`$target`: `${flags.join(' ')}`');
+    }
+    return parts.isEmpty ? null : parts.join(', ');
   }
 
   static String _renderLegacyGroupedSuite(
