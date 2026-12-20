@@ -229,6 +229,153 @@ void main() {
       check(merged.getEntriesForTarget('aot').length).equals(2);
     });
 
+    test('deepMerge preserves compiler_flags and js_engine across merged '
+        'targets', () {
+      final jsSuite = BenchmarkSuiteResult(
+        version: currentTelemetrySchemaVersion,
+        timestamp: DateTime.parse('2026-08-30T01:00:00.000Z'),
+        environment: const EnvironmentInfo(
+          dartVersion: '3.14.0',
+          os: 'linux',
+          arch: 'x64',
+          extra: {
+            'compiler_flags': {
+              'js': ['-O4'],
+            },
+            'js_engine': 'node v24.23.0',
+          },
+        ),
+        benchmarks: [_createEntry('work_a', 'js', 100.0)],
+      );
+
+      // Round-trip through JSON so extra maps/lists have dynamic runtime types.
+      final telemetryFile = File(d.path('provenance_merge.json'));
+      jsSuite.saveToFile(telemetryFile);
+      final reloadedJs = BenchmarkSuiteResult.loadFromFile(telemetryFile);
+
+      // Merging a Wasm run retains JS flags and deduplicates matching engine.
+      final wasmSuite = BenchmarkSuiteResult(
+        version: currentTelemetrySchemaVersion,
+        timestamp: DateTime.parse('2026-08-30T02:00:00.000Z'),
+        environment: const EnvironmentInfo(
+          dartVersion: '3.14.0',
+          os: 'linux',
+          arch: 'x64',
+          extra: {
+            'compiler_flags': {
+              'wasm': ['-O2'],
+            },
+            'js_engine': 'node v24.23.0',
+          },
+        ),
+        benchmarks: [_createEntry('work_a', 'wasm', 50.0)],
+      );
+      final jsAndWasm = reloadedJs.deepMerge(wasmSuite);
+      check(jsAndWasm.environment.extra['compiler_flags'])
+          .isA<Map<String, Object?>>()
+          .deepEquals({
+            'js': ['-O4'],
+            'wasm': ['-O2'],
+          });
+      check(jsAndWasm.environment.extra['js_engine']).equals('node v24.23.0');
+
+      // Merging an AOT run preserves JS/Wasm flags and js_engine.
+      final aotSuite = BenchmarkSuiteResult(
+        version: currentTelemetrySchemaVersion,
+        timestamp: DateTime.parse('2026-08-30T03:00:00.000Z'),
+        environment: const EnvironmentInfo(
+          dartVersion: '3.14.0',
+          os: 'linux',
+          arch: 'x64',
+          extra: {
+            'compiler_flags': {'aot': <String>[]},
+          },
+        ),
+        benchmarks: [_createEntry('work_a', 'aot', 20.0)],
+      );
+      final allThree = jsAndWasm.deepMerge(aotSuite);
+      check(allThree.environment.extra['compiler_flags'])
+          .isA<Map<String, Object?>>()
+          .deepEquals({
+            'aot': <String>[],
+            'js': ['-O4'],
+            'wasm': ['-O2'],
+          });
+      check(allThree.environment.extra['js_engine']).equals('node v24.23.0');
+
+      // Replacing every JS entry overwrites JS flags cleanly.
+      final jsO2Replace = BenchmarkSuiteResult(
+        version: currentTelemetrySchemaVersion,
+        timestamp: DateTime.parse('2026-08-30T04:00:00.000Z'),
+        environment: const EnvironmentInfo(
+          dartVersion: '3.14.0',
+          os: 'linux',
+          arch: 'x64',
+          extra: {
+            'compiler_flags': {
+              'js': ['-O2'],
+            },
+            'js_engine': 'node v25.0.0',
+          },
+        ),
+        benchmarks: [_createEntry('work_a', 'js', 110.0)],
+      );
+      final replacedJs = reloadedJs.deepMerge(jsO2Replace);
+      check(replacedJs.environment.extra['compiler_flags'])
+          .isA<Map<String, Object?>>()
+          .deepEquals({
+            'js': ['-O2'],
+          });
+      check(replacedJs.environment.extra['js_engine']).equals('node v25.0.0');
+
+      // Merging a second JS benchmark with differing flags omits suite-level
+      // JS flags rather than misreporting the retained cell, and unions
+      // distinct JS engines deterministically.
+      final jsO2Second = BenchmarkSuiteResult(
+        version: currentTelemetrySchemaVersion,
+        timestamp: DateTime.parse('2026-08-30T05:00:00.000Z'),
+        environment: const EnvironmentInfo(
+          dartVersion: '3.14.0',
+          os: 'linux',
+          arch: 'x64',
+          extra: {
+            'compiler_flags': {
+              'js': ['-O2'],
+            },
+            'js_engine': 'd8 15.7.111',
+          },
+        ),
+        benchmarks: [_createEntry('work_b', 'js', 120.0)],
+      );
+      final mixedJs = reloadedJs.deepMerge(jsO2Second);
+      check(mixedJs.environment.extra.containsKey('compiler_flags')).isFalse;
+      check(mixedJs.environment.extra['js_engine'])
+          .equals('d8 15.7.111, node v24.23.0');
+
+      // Merging into an unannotated prior suite (e.g. pre-0.5.0 or mixed
+      // matrix flags) drops incoming flags for overlapping retained targets
+      // while keeping incoming flags for non-overlapping targets.
+      final unannotatedExisting = BenchmarkSuiteResult(
+        version: currentTelemetrySchemaVersion,
+        timestamp: DateTime.parse('2026-08-30T00:00:00.000Z'),
+        environment: const EnvironmentInfo(
+          dartVersion: '3.14.0',
+          os: 'linux',
+          arch: 'x64',
+        ),
+        benchmarks: [_createEntry('legacy_work', 'js', 90.0)],
+      );
+      final overlapWithLegacy = unannotatedExisting.deepMerge(jsO2Second);
+      check(overlapWithLegacy.environment.extra.containsKey('compiler_flags'))
+          .isFalse;
+      final disjointWithLegacy = unannotatedExisting.deepMerge(wasmSuite);
+      check(disjointWithLegacy.environment.extra['compiler_flags'])
+          .isA<Map<String, Object?>>()
+          .deepEquals({
+            'wasm': ['-O2'],
+          });
+    });
+
     test('File persistence: saveToFile, loadFromFile, and mergeAndSave', () {
       final telemetryFile = File(d.path('benchmark_results.json'));
       const env = EnvironmentInfo(
