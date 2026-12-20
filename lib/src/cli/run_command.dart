@@ -888,9 +888,9 @@ final class RunCommand({
     List<String> compilerFlags,
   ) {
     final execFlags = [...compilerFlags];
-    final flagVal = coord.resolvedValues['flags'];
+    final flagVal = coord.resolvedValues['flags']?.trim();
     if (flagVal != null && flagVal.isNotEmpty) {
-      execFlags.addAll(flagVal.split(' '));
+      execFlags.addAll(flagVal.split(RegExp(r'\s+')));
     }
     return execFlags;
   }

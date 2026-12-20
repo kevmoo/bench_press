@@ -156,11 +156,6 @@ final class const TargetCompiler({final DartSdk sdk = const DartSdk()}) {
       );
     }
 
-    final targetDir =
-        outputDir ??
-        Directory(p.join('.dart_tool', 'bench_press', 'build', runtime.name));
-    await targetDir.create(recursive: true);
-
     final dartExe = sdk.dartExecutable;
     if (dartExe == null) {
       return CompilationResult(
@@ -176,6 +171,30 @@ final class const TargetCompiler({final DartSdk sdk = const DartSdk()}) {
 
     final baseName = p.basenameWithoutExtension(sourceFile.path);
     final resolvedFlags = effectiveFlags(runtime, compilerFlags);
+    final resolvedPkgConfig =
+        sdk.packageConfigPath ??
+        p.join(
+          workingDirectory ?? Directory.current.path,
+          '.dart_tool',
+          'package_config.json',
+        );
+    final targetDir =
+        outputDir ??
+        Directory(
+          p.join(
+            '.dart_tool',
+            'bench_press',
+            'build',
+            runtime.name,
+            _buildConfigHash(
+              sourcePath: normalizedSource,
+              dartExe: dartExe,
+              packageConfigPath: resolvedPkgConfig,
+              resolvedFlags: resolvedFlags,
+            ),
+          ),
+        );
+    await targetDir.create(recursive: true);
     final (args, artifactPath, runnerPath) = _buildCompilerArgs(
       runtime: runtime,
       sourcePath: normalizedSource,
@@ -327,6 +346,36 @@ require($encodedCompiledFile);
 ''');
     }
   }
+
+  static String _buildConfigHash({
+    required String sourcePath,
+    required String dartExe,
+    required String? packageConfigPath,
+    required List<String> resolvedFlags,
+  }) {
+    final parts = <String>[
+      sourcePath,
+      dartExe,
+      packageConfigPath ?? '',
+      ...resolvedFlags,
+    ];
+    var h1 = 0x811c9dc5;
+    var h2 = 0x9e3779b9;
+    for (final part in parts) {
+      final bytes = utf8.encode(part);
+      h1 = _fnv1aStep(h1, bytes.length);
+      h2 = _fnv1aStep(h2, bytes.length ^ 0xa5);
+      for (final byte in bytes) {
+        h1 = _fnv1aStep(h1, byte);
+        h2 = _fnv1aStep(h2, byte ^ 0x5a);
+      }
+    }
+    return '${h1.toRadixString(16).padLeft(8, '0')}'
+        '${h2.toRadixString(16).padLeft(8, '0')}';
+  }
+
+  static int _fnv1aStep(int hash, int value) =>
+      ((hash ^ value) * 0x01000193) & 0xffffffff;
 
   String _computeCacheManifest({
     required File sourceFile,

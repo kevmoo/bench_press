@@ -728,14 +728,27 @@ final class const BenchmarkSuiteResult({
   /// `name:target:coordStr`) from [other] replace existing entries. New entries
   /// are appended. The resulting entries are sorted deterministically by
   /// benchmark name and then target name.
+  ///
+  /// When untouched entries from `this` are retained, provenance metadata in
+  /// `environment.extra` (`compiler_flags` and `js_engine`) is merged so
+  /// retained targets do not lose their recorded build provenance.
   BenchmarkSuiteResult deepMerge(BenchmarkSuiteResult other) {
     final map = <String, BenchmarkEntry>{};
     for (final entry in benchmarks) {
       map[entry.key] = entry;
     }
+    final incomingKeys = <String>{};
+    final incomingTargets = <String>{};
     for (final entry in other.benchmarks) {
       map[entry.key] = entry;
+      incomingKeys.add(entry.key);
+      incomingTargets.add(entry.target);
     }
+
+    final retainedTargets = <String>{
+      for (final entry in benchmarks)
+        if (!incomingKeys.contains(entry.key)) entry.target,
+    };
 
     final mergedList = map.values.toList()
       ..sort((a, b) {
@@ -747,9 +760,141 @@ final class const BenchmarkSuiteResult({
     return BenchmarkSuiteResult(
       version: currentTelemetrySchemaVersion,
       timestamp: other.timestamp,
-      environment: other.environment,
+      environment: _mergeEnvironmentProvenance(
+        existing: environment,
+        incoming: other.environment,
+        retainedTargets: retainedTargets,
+        incomingTargets: incomingTargets,
+      ),
       benchmarks: mergedList,
     );
+  }
+
+  static EnvironmentInfo _mergeEnvironmentProvenance({
+    required EnvironmentInfo existing,
+    required EnvironmentInfo incoming,
+    required Set<String> retainedTargets,
+    required Set<String> incomingTargets,
+  }) {
+    if (retainedTargets.isEmpty) return incoming;
+    if (!existing.extra.containsKey('compiler_flags') &&
+        !existing.extra.containsKey('js_engine') &&
+        !incoming.extra.containsKey('compiler_flags')) {
+      return incoming;
+    }
+
+    final mergedFlags = _mergeCompilerFlags(
+      existingRaw: existing.extra['compiler_flags'],
+      incomingRaw: incoming.extra['compiler_flags'],
+      retainedTargets: retainedTargets,
+      incomingTargets: incomingTargets,
+    );
+    final mergedJsEngine = _mergeJsEngines(
+      existingRaw: existing.extra['js_engine'],
+      incomingRaw: incoming.extra['js_engine'],
+      retainedTargets: retainedTargets,
+      incomingTargets: incomingTargets,
+    );
+
+    final extra = <String, Object?>{...incoming.extra};
+    if (mergedFlags != null) {
+      if (mergedFlags.isEmpty) {
+        extra.remove('compiler_flags');
+      } else {
+        extra['compiler_flags'] = mergedFlags;
+      }
+    }
+    if (mergedJsEngine != null) {
+      extra['js_engine'] = mergedJsEngine;
+    }
+
+    return EnvironmentInfo(
+      dartVersion: incoming.dartVersion,
+      os: incoming.os,
+      arch: incoming.arch,
+      cpu: incoming.cpu,
+      hostname: incoming.hostname,
+      extra: Map<String, Object?>.unmodifiable(extra),
+    );
+  }
+
+  static Map<String, List<String>>? _mergeCompilerFlags({
+    required Object? existingRaw,
+    required Object? incomingRaw,
+    required Set<String> retainedTargets,
+    required Set<String> incomingTargets,
+  }) {
+    final existingFlags = _parseCompilerFlagsMap(existingRaw);
+    final incomingFlags = _parseCompilerFlagsMap(incomingRaw);
+    if (existingFlags.isEmpty && incomingFlags.isEmpty) return null;
+
+    final targets = {...existingFlags.keys, ...incomingFlags.keys}.toList()
+      ..sort();
+    final merged = <String, List<String>>{};
+    for (final target in targets) {
+      final isRetained = retainedTargets.contains(target);
+      final isIncoming = incomingTargets.contains(target);
+      final oldList = existingFlags[target];
+      final newList = incomingFlags[target];
+      if (isRetained && isIncoming) {
+        if (oldList != null &&
+            newList != null &&
+            _stringListsEqual(oldList, newList)) {
+          merged[target] = newList;
+        }
+      } else if (isRetained) {
+        if (oldList != null) merged[target] = oldList;
+      } else if (newList != null) {
+        merged[target] = newList;
+      }
+    }
+    return merged;
+  }
+
+  static Map<String, List<String>> _parseCompilerFlagsMap(Object? raw) {
+    if (raw is! Map) return const {};
+    final parsed = <String, List<String>>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      final value = entry.value;
+      if (key is! String || value is! List) continue;
+      if (value.every((item) => item is String)) {
+        parsed[key] = List<String>.unmodifiable(value.cast<String>());
+      }
+    }
+    return parsed;
+  }
+
+  static String? _mergeJsEngines({
+    required Object? existingRaw,
+    required Object? incomingRaw,
+    required Set<String> retainedTargets,
+    required Set<String> incomingTargets,
+  }) {
+    final hasRetainedWeb =
+        retainedTargets.contains('js') || retainedTargets.contains('wasm');
+    final hasIncomingWeb =
+        incomingTargets.contains('js') || incomingTargets.contains('wasm');
+    final engines = <String>{
+      if (hasRetainedWeb) ..._splitJsEngines(existingRaw),
+      if (hasIncomingWeb || !hasRetainedWeb) ..._splitJsEngines(incomingRaw),
+    };
+    if (engines.isEmpty) return null;
+    final sorted = engines.toList()..sort();
+    return sorted.join(', ');
+  }
+
+  static Iterable<String> _splitJsEngines(Object? raw) {
+    if (raw is! String) return const [];
+    return raw.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty);
+  }
+
+  static bool _stringListsEqual(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   /// Converts the suite result to a canonical JSON map.

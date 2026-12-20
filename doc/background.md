@@ -81,9 +81,10 @@ such as `double`, VM `Mint`, and `dart2wasm` `int` may still box when stored in
    multi-megabyte object graphs directly can force Old-Space promotion and Major
    GC pauses inside the timed loop; prefer a cheap scalar summary (such as
    `result.length` or a checksum) for `no-retain` throughput, or store into a
-   single escaping static field for `retain-one`. References written during
-   calibration probes (`BenchmarkCalibrator`) or `BenchmarkVariant`'s initial
-   async probe are not drained immediately and remain in `_sink` until the first
+   single escaping static field for `retain-one`. References written to `_sink`
+   during calibration probes (`BenchmarkCalibrator`) — or by explicit
+   `Blackhole.consume` calls during `BenchmarkVariant`'s initial async probe —
+   are not drained immediately and remain live until the first
    `Blackhole.drain()` call. Likewise, `BenchmarkVariant` unconditionally passes
    `action()`'s return value (including `null` from `void` callbacks) to
    `Blackhole.consume`, so return the value directly rather than calling

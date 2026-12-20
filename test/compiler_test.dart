@@ -477,5 +477,57 @@ void main() {
         ..contains('flag:-O4')
         ..not(.it()..contains('flag:-O2'));
     });
+
+    test('default build outputDir isolates artifacts across distinct compiler '
+        'flags without clobbering', () async {
+      final source = writeSyncBenchmark(
+        fileName: 'isolated_flags_bench.dart',
+        className: 'IsolatedFlagsBench',
+        name: 'isolated_flags_bench',
+        body: 'Blackhole.consume(11);',
+      );
+      const compiler = TargetCompiler();
+
+      final o2 = await compiler.compile(
+        sourceFile: source,
+        runtime: TargetRuntime.js,
+        compilerFlags: const ['-O2'],
+      );
+      final o4 = await compiler.compile(
+        sourceFile: source,
+        runtime: TargetRuntime.js,
+        compilerFlags: const ['-O4'],
+      );
+      addTearDown(() {
+        for (final path in [o2.artifactPath, o4.artifactPath]) {
+          if (path != null) {
+            final dir = File(path).parent;
+            if (dir.existsSync()) dir.deleteSync(recursive: true);
+          }
+        }
+      });
+
+      check(o2.success).isTrue;
+      check(o4.success).isTrue;
+      check(o2.artifactPath).isNotNull();
+      check(o4.artifactPath).isNotNull();
+      check(o2.artifactPath).not(.it()..equals(o4.artifactPath));
+      check(File(o2.artifactPath!).existsSync()).isTrue;
+      check(File(o4.artifactPath!).existsSync()).isTrue;
+      check(File('${o2.artifactPath!}.cache_key').readAsStringSync())
+          .contains('flag:-O2');
+      check(File('${o4.artifactPath!}.cache_key').readAsStringSync())
+          .contains('flag:-O4');
+
+      // Re-compiling the first flag set hits its isolated cache entry.
+      final o2Repeat = await compiler.compile(
+        sourceFile: source,
+        runtime: TargetRuntime.js,
+        compilerFlags: const ['-O2'],
+      );
+      check(o2Repeat.success).isTrue;
+      check(o2Repeat.cacheHit).isTrue;
+      check(o2Repeat.artifactPath).equals(o2.artifactPath);
+    });
   });
 }
