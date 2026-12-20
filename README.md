@@ -26,7 +26,7 @@ Add `bench_press` to your `pubspec.yaml`:
 
 ```yaml
 dev_dependencies:
-  bench_press: ^0.4.2
+  bench_press: ^0.5.0
 ```
 
 ### 1. Write a Benchmark (`Benchmark` & `AsyncBenchmark`)
