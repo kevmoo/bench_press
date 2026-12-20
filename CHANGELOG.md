@@ -1,4 +1,4 @@
-## 0.4.3-wip
+## 0.5.0
 
 - **Breaking (behavioral)**: `bench_press run` now overwrites the output JSON
   file cleanly by default instead of merging into prior results, preventing
