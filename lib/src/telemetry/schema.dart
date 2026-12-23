@@ -197,6 +197,12 @@ final class const BenchmarkEntry._({
     if (name.isEmpty) {
       throw ArgumentError.value(name, 'name', 'Cannot be empty.');
     }
+    if (target.isEmpty) {
+      throw ArgumentError.value(target, 'target', 'Cannot be empty.');
+    }
+    if (mode != 'sync' && mode != 'async') {
+      throw ArgumentError.value(mode, 'mode', 'Must be "sync" or "async".');
+    }
     if (scaleToCanonical <= 0.0 || !scaleToCanonical.isFinite) {
       throw ArgumentError.value(
         scaleToCanonical,
@@ -204,9 +210,19 @@ final class const BenchmarkEntry._({
         'Must be finite and > 0.',
       );
     }
-    final scaled = List<double>.unmodifiable([
-      for (final s in samples) s.toDouble() * scaleToCanonical,
-    ]);
+    final scaledValues = <double>[];
+    for (final s in samples) {
+      final value = s.toDouble() * scaleToCanonical;
+      if (!value.isFinite || value < 0.0) {
+        throw ArgumentError.value(
+          s,
+          'samples',
+          'All scaled samples must be finite and >= 0.',
+        );
+      }
+      scaledValues.add(value);
+    }
+    final scaled = List<double>.unmodifiable(scaledValues);
     final metrics = BenchmarkMetrics.fromSamples(scaled, isStable: true);
 
     return BenchmarkEntry._(
@@ -808,12 +824,6 @@ final class const BenchmarkSuiteResult({
     return BenchmarkSuiteResult.fromJson(decoded);
   }
 
-  /// Saves the suite result to [file] as formatted JSON.
-  void saveToFile(File file) {
-    file.parent.createSync(recursive: true);
-    file.writeAsStringSync('${toFormattedJson()}\n');
-  }
-
   @override
   String toString() {
     final targetSet = <String>{for (final b in benchmarks) b.target}.toList()
@@ -914,6 +924,13 @@ extension InternalBenchmarkSuiteResult on BenchmarkSuiteResult {
       ),
       benchmarks: mergedList,
     );
+  }
+
+  /// Saves the suite result to [file] as formatted JSON (internal to
+  /// `lib/src/`).
+  void saveToFile(File file) {
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync('${toFormattedJson()}\n');
   }
 
   /// Merges this result into [file] if it exists, or saves it fresh.

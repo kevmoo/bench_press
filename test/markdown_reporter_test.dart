@@ -9,7 +9,11 @@ import 'package:bench_press/src/telemetry/markdown_reporter.dart'
         renderGroupComparisonTable,
         renderSuiteSummaryTable;
 import 'package:bench_press/src/telemetry/schema.dart'
-    show InternalBenchmarkEntry, createBenchmarkEntry, loadSuiteFromFile;
+    show
+        InternalBenchmarkEntry,
+        InternalBenchmarkSuiteResult,
+        createBenchmarkEntry,
+        loadSuiteFromFile;
 import 'package:checks/checks.dart';
 import 'package:test/scaffolding.dart';
 import 'package:test_descriptor/test_descriptor.dart' as d;

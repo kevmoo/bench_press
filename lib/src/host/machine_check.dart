@@ -189,15 +189,15 @@ String? validateCoreWith(
 
   final reader = readFile ?? _defaultReadFile;
   final cpuDir = '/sys/devices/system/cpu/cpu$core';
+  if (reader('$cpuDir/online')?.trim() == '0') {
+    return 'CPU $core is offline.';
+  }
   if (reader('$cpuDir/topology/thread_siblings_list') == null) {
     final present = reader('/sys/devices/system/cpu/present')?.trim();
     final avail = (present != null && present.isNotEmpty)
         ? ' (available CPUs: $present)'
         : '';
     return 'CPU $core is not a valid logical CPU on this host$avail.';
-  }
-  if (reader('$cpuDir/online')?.trim() == '0') {
-    return 'CPU $core is offline.';
   }
   return null;
 }

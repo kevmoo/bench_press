@@ -258,7 +258,6 @@ package:bench_press/report.dart:
     environment (getter: EnvironmentInfo)
     timestamp (getter: DateTime)
     version (getter: int)
-    saveToFile (method: void Function(File))
     toFormattedJson (method: String Function())
     toJson (method: Map<String, Object?> Function())
     toString (method: String Function())
@@ -376,5 +375,3 @@ dart:core:
   double (referenced)
   int (referenced)
   num (referenced)
-dart:io:
-  File (referenced)

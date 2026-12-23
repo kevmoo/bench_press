@@ -646,6 +646,29 @@ void main() {
             scaleToCanonical: double.nan,
           ),
         ).throws<ArgumentError>();
+        check(
+          () => BenchmarkEntry.fromSamples(
+            name: 'x',
+            samples: const [1.0],
+            target: '',
+          ),
+        ).throws<ArgumentError>();
+        check(
+          () => BenchmarkEntry.fromSamples(
+            name: 'x',
+            samples: const [1.0],
+            mode: 'wall',
+          ),
+        ).throws<ArgumentError>();
+        for (final badSamples in const <List<num>>[
+          [-1.0],
+          [1.0, double.nan],
+          [double.infinity],
+        ]) {
+          check(
+            () => BenchmarkEntry.fromSamples(name: 'x', samples: badSamples),
+          ).throws<ArgumentError>();
+        }
 
         final metricsJson = BenchmarkMetrics.fromSamples(const [100.0])
             .toJson();

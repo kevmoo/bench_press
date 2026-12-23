@@ -34,7 +34,8 @@ void main() {
         '/sys/devices/system/cpu/present': '0-7',
         '/sys/devices/system/cpu/cpu2/topology/thread_siblings_list': '2,6',
         '/sys/devices/system/cpu/cpu2/online': '1',
-        '/sys/devices/system/cpu/cpu3/topology/thread_siblings_list': '3,7',
+        // On Linux, offlining a CPU removes cpuN/topology/ while cpuN/online
+        // remains '0'.
         '/sys/devices/system/cpu/cpu3/online': '0',
       };
 
