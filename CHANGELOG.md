@@ -1,4 +1,4 @@
-## 0.4.3-wip
+## 0.5.1-wip
 
 - Added four opt-in toolkit sub-libraries for custom macro, subprocess, and AOT
   snapshot benchmark harnesses:
@@ -35,6 +35,31 @@
 - Stamped explicit `PairingInfo` provenance on multi-process interleaved runs so
   paired confidence intervals pair matrix axes (`sdk`) within the same run and
   never falsely pair entries merged across separate runs.
+
+## 0.5.0
+
+- **Breaking (behavioral)**: `bench_press run` now overwrites the output JSON
+  file cleanly by default instead of merging into prior results, preventing
+  removed or renamed benchmark cells from persisting silently across runs. Pass
+  `--merge` (or set `defaults.merge: true` in `bench_press.yaml`, overridable
+  via `--no-merge`) to retain untouched cells from an existing file; merging
+  preserves `compiler_flags` and `js_engine` provenance for retained targets,
+  emits a `stderr` warning whenever prior cells are carried over, and flags
+  mismatched environments or timestamps more than 24 hours apart.
+- Aligned default web compiler optimization flags with `flutter build web`
+  release mode (`-O4` for JS and `-O2` for Wasm; AOT/JIT remain unflagged),
+  allowed user-supplied `-O*` / `--optimization-level` flags via
+  `--compiler-flag` or `matrix.axes.flags` to override defaults cleanly,
+  isolated default build output directories by source path, SDK, and resolved
+  flags so matrix cells never overwrite each other's artifacts, hashed effective
+  flags in the compilation cache manifest, and recorded effective
+  `compiler_flags` and detected `js_engine` (`node -v` / `d8 --version`) in
+  `EnvironmentInfo.extra` and Markdown report headers.
+- Fixed `dart2js` benchmarks quantizing to 1 ms under Node.js and D8 (where
+  `window` is undefined, causing `Stopwatch` to fall back to `Date.now()`) by
+  reading `globalThis.performance.now()` via `dart:js_interop` when the platform
+  `Stopwatch` frequency is below 1 MHz, and throwing `UnsupportedError` when
+  `globalThis.performance.now` is unavailable.
 - Added opt-in early stopping (`--stop-at-ci <fraction>` on `bench_press run`
   and benchmark entrypoints, and `BenchmarkConfig.stopAtCi`). Once a cell has at
   least 8 trials, collection stops as soon as the 95% CI half-width

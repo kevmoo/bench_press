@@ -38,6 +38,10 @@ final class const CompilationResult({
 
   /// Whether this result was served from the compilation cache.
   final bool cacheHit = false,
+
+  /// The effective compiler flags passed to `dart compile` (including default
+  /// optimization flags).
+  final List<String> compilerFlags = const [],
 }) {
   @override
   String toString() =>
@@ -50,6 +54,67 @@ final class const CompilationResult({
 /// Orchestrates compilation of Dart benchmark source files into native, Wasm,
 /// and JavaScript artifacts.
 final class const TargetCompiler({final DartSdk sdk = const DartSdk()}) {
+  /// Returns the effective compiler flags passed to `dart compile` for
+  /// [runtime], prepending the `flutter build web` release default (`-O4` for
+  /// JS, `-O2` for Wasm) unless [extraFlags] already specifies an optimization
+  /// level.
+  ///
+  /// Returns an empty list for [TargetRuntime.jit] (which is not compiled) and
+  /// passes [extraFlags] unchanged for [TargetRuntime.aot].
+  static List<String> effectiveFlags(
+    TargetRuntime runtime, [
+    List<String> extraFlags = const [],
+  ]) {
+    switch (runtime) {
+      case TargetRuntime.jit:
+        return const [];
+      case TargetRuntime.aot:
+        return List<String>.unmodifiable(extraFlags);
+      case TargetRuntime.wasm:
+        if (_hasWasmOptimizationFlag(extraFlags)) {
+          return List<String>.unmodifiable(extraFlags);
+        }
+        return List<String>.unmodifiable(['-O2', ...extraFlags]);
+      case TargetRuntime.js:
+        if (_hasJsOptimizationFlag(extraFlags)) {
+          return List<String>.unmodifiable(extraFlags);
+        }
+        return List<String>.unmodifiable(['-O4', ...extraFlags]);
+    }
+  }
+
+  static bool _hasJsOptimizationFlag(List<String> flags) =>
+      flags.any((flag) => flag.startsWith('-O'));
+
+  static bool _hasWasmOptimizationFlag(List<String> flags) {
+    for (var i = 0; i < flags.length; i++) {
+      if (_isWasmOptToken(flags[i])) return true;
+      final extra = _extractWasmExtraOption(flags, i);
+      if (extra != null && _isWasmOptToken(extra)) return true;
+    }
+    return false;
+  }
+
+  static bool _isWasmOptToken(String flag) =>
+      flag.startsWith('-O') ||
+      flag == '--optimization-level' ||
+      flag.startsWith('--optimization-level=');
+
+  static String? _extractWasmExtraOption(List<String> flags, int index) {
+    final flag = flags[index];
+    if (flag == '-E' || flag == '--extra-compiler-option') {
+      return index + 1 < flags.length ? flags[index + 1] : null;
+    }
+    if (flag.startsWith('--extra-compiler-option=')) {
+      return flag.substring('--extra-compiler-option='.length);
+    }
+    if (flag.startsWith('-E') && flag.length > 2) {
+      final value = flag.substring(2);
+      return value.startsWith('=') ? value.substring(1) : value;
+    }
+    return null;
+  }
+
   /// Compiles [sourceFile] for [runtime] into [outputDir].
   ///
   /// For [TargetRuntime.jit], no compilation is performed and an immediate
@@ -91,11 +156,6 @@ final class const TargetCompiler({final DartSdk sdk = const DartSdk()}) {
       );
     }
 
-    final targetDir =
-        outputDir ??
-        Directory(p.join('.dart_tool', 'bench_press', 'build', runtime.name));
-    await targetDir.create(recursive: true);
-
     final dartExe = sdk.dartExecutable;
     if (dartExe == null) {
       return CompilationResult(
@@ -110,12 +170,37 @@ final class const TargetCompiler({final DartSdk sdk = const DartSdk()}) {
     }
 
     final baseName = p.basenameWithoutExtension(sourceFile.path);
+    final resolvedFlags = effectiveFlags(runtime, compilerFlags);
+    final resolvedPkgConfig =
+        sdk.packageConfigPath ??
+        p.join(
+          workingDirectory ?? Directory.current.path,
+          '.dart_tool',
+          'package_config.json',
+        );
+    final targetDir =
+        outputDir ??
+        Directory(
+          p.join(
+            '.dart_tool',
+            'bench_press',
+            'build',
+            runtime.name,
+            _buildConfigHash(
+              sourcePath: normalizedSource,
+              dartExe: dartExe,
+              packageConfigPath: resolvedPkgConfig,
+              resolvedFlags: resolvedFlags,
+            ),
+          ),
+        );
+    await targetDir.create(recursive: true);
     final (args, artifactPath, runnerPath) = _buildCompilerArgs(
       runtime: runtime,
       sourcePath: normalizedSource,
       outputDir: targetDir.path,
       baseName: baseName,
-      extraFlags: compilerFlags,
+      resolvedFlags: resolvedFlags,
     );
 
     final expectedRunnerPath = switch (runtime) {
@@ -131,7 +216,7 @@ final class const TargetCompiler({final DartSdk sdk = const DartSdk()}) {
     final currentManifest = _computeCacheManifest(
       sourceFile: sourceFile,
       runtime: runtime,
-      compilerFlags: compilerFlags,
+      compilerFlags: resolvedFlags,
       dartExe: dartExe,
       workingDirectory: workingDirectory,
     );
@@ -154,6 +239,7 @@ final class const TargetCompiler({final DartSdk sdk = const DartSdk()}) {
         stderr: '',
         exitCode: 0,
         cacheHit: true,
+        compilerFlags: resolvedFlags,
       );
     }
 
@@ -187,6 +273,7 @@ final class const TargetCompiler({final DartSdk sdk = const DartSdk()}) {
         stdout: processResult.stdout.toString(),
         stderr: processResult.stderr.toString(),
         exitCode: processResult.exitCode,
+        compilerFlags: resolvedFlags,
       );
     } on Object catch (e) {
       stopwatch.stop();
@@ -198,6 +285,7 @@ final class const TargetCompiler({final DartSdk sdk = const DartSdk()}) {
         stdout: '',
         stderr: 'Compiler execution failed: $e',
         exitCode: 1,
+        compilerFlags: resolvedFlags,
       );
     }
   }
@@ -258,6 +346,36 @@ require($encodedCompiledFile);
 ''');
     }
   }
+
+  static String _buildConfigHash({
+    required String sourcePath,
+    required String dartExe,
+    required String? packageConfigPath,
+    required List<String> resolvedFlags,
+  }) {
+    final parts = <String>[
+      sourcePath,
+      dartExe,
+      packageConfigPath ?? '',
+      ...resolvedFlags,
+    ];
+    var h1 = 0x811c9dc5;
+    var h2 = 0x9e3779b9;
+    for (final part in parts) {
+      final bytes = utf8.encode(part);
+      h1 = _fnv1aStep(h1, bytes.length);
+      h2 = _fnv1aStep(h2, bytes.length ^ 0xa5);
+      for (final byte in bytes) {
+        h1 = _fnv1aStep(h1, byte);
+        h2 = _fnv1aStep(h2, byte ^ 0x5a);
+      }
+    }
+    return '${h1.toRadixString(16).padLeft(8, '0')}'
+        '${h2.toRadixString(16).padLeft(8, '0')}';
+  }
+
+  static int _fnv1aStep(int hash, int value) =>
+      ((hash ^ value) * 0x01000193) & 0xffffffff;
 
   String _computeCacheManifest({
     required File sourceFile,
@@ -365,7 +483,7 @@ try {
     required String sourcePath,
     required String outputDir,
     required String baseName,
-    required List<String> extraFlags,
+    required List<String> resolvedFlags,
   }) {
     final pkgConfig = sdk.packageConfigPath;
     final pkgFlag = pkgConfig != null ? ['--packages=$pkgConfig'] : <String>[];
@@ -381,7 +499,7 @@ try {
           'compile',
           'exe',
           ...pkgFlag,
-          ...extraFlags,
+          ...resolvedFlags,
           sourcePath,
           '-o',
           outPath,
@@ -395,7 +513,7 @@ try {
           'compile',
           'wasm',
           ...pkgFlag,
-          ...extraFlags,
+          ...resolvedFlags,
           sourcePath,
           '-o',
           wasmPath,
@@ -408,8 +526,7 @@ try {
           'compile',
           'js',
           ...pkgFlag,
-          '-O4',
-          ...extraFlags,
+          ...resolvedFlags,
           sourcePath,
           '-o',
           jsPath,

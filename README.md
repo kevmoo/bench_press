@@ -7,8 +7,9 @@ Dart and Flutter.
   Native AOT (`dart compile exe`), WebAssembly (`dart compile wasm`), and
   JavaScript (`dart compile js`) with a single command.
 - **Dead Code Elimination (DCE) Barrier**: `Blackhole.consume` prevents
-  optimizing compilers from erasing benchmark loops with zero per-iteration heap
-  allocations.
+  optimizing compilers from erasing benchmark loops, avoiding per-iteration heap
+  allocations for object references and VM Smis (primitives such as `double`, VM
+  `Mint`, and `dart2wasm` `int` may box into `List<Object?>`).
 - **Adaptive Warmup & Interleaved Trials**: Automatically detects steady-state
   warmup convergence, calibrates ~100ms trial batches, and interleaves group
   variants in counterbalanced `ABBA BAAB` visits to cancel host thermal drift,
@@ -25,7 +26,7 @@ Add `bench_press` to your `pubspec.yaml`:
 
 ```yaml
 dev_dependencies:
-  bench_press: ^0.4.2
+  bench_press: ^0.5.0
 ```
 
 ### 1. Write a Benchmark (`Benchmark` & `AsyncBenchmark`)
@@ -107,8 +108,16 @@ Future<void> main(List<String> args) async {
 ```
 
 Note: `BenchmarkVariant` (used by `Benchmark.compare`, `Benchmark.matrix`, and
-`BenchmarkGroup`) automatically passes the return value of each action closure
-to `Blackhole.consume` (awaiting `Future`s when async).
+`BenchmarkGroup`) unconditionally passes the return value of each action closure
+(including `null` from `void` callbacks) to `Blackhole.consume` (awaiting
+`Future`s when async). Return the value directly rather than calling
+`Blackhole.consume` manually inside a `void` closure, which double-consumes and
+still pins up to 4 references. Because `Blackhole.consume` retains up to 8 live
+references simultaneously until the post-batch drain, avoid returning or passing
+large object graphs directly (doing so can trigger Old-Space promotion and Major
+GC)—return a cheap scalar summary (such as `result.length` or a checksum) for
+`no-retain` throughput, or store into a single escaping static field for
+`retain-one`.
 
 #### Parameterized Matrix Comparisons (`Benchmark.matrix`)
 
@@ -177,6 +186,13 @@ dart run bench_press run --pin-cpu 2 -t jit,aot
 # Bypass compiled artifact caching or specify custom Web/Wasm runners
 dart run bench_press run --no-cache -t wasm --d8-path /path/to/d8 --node-path /path/to/node
 
+# Override compiler flags (JS defaults to -O4, Wasm to -O2; matches flutter build web)
+dart run bench_press run -t js,wasm --compiler-flag=-O2
+
+# Merge results into an existing output JSON file instead of overwriting cleanly
+# (pass --no-merge to override defaults.merge: true in bench_press.yaml)
+dart run bench_press run --merge -t wasm -o benchmark_results.json
+
 # Fast validation smoke test (1 warmup, 1 trial across targets)
 dart run bench_press validate
 
@@ -220,6 +236,9 @@ defaults:
   isolate_mode: false
   # Default output path for `run` and `run --diff` (supports leading `~`).
   output: benchmark_results.json
+  # Overwrite output JSON cleanly by default; set true (or pass --merge) to
+  # merge into prior results. Pass --no-merge to override.
+  merge: false
 
 matrix:
   baseline:
@@ -237,7 +256,10 @@ matrix:
 - **`axes.sdk`**: `'stock'` uses the ambient `dart` SDK; any other path
   (supporting leading `~`) overrides the SDK across all targets and fails fast
   if the directory or `bin/dart` binary is missing.
-- **`axes.flags`**: Space-separated flags passed to `dart compile`.
+- **`axes.flags`**: Space-separated flags passed to `dart compile` (JS defaults
+  to `-O4` and Wasm defaults to `-O2`, matching `flutter build web` release
+  mode; passing an `-O*` flag via `--compiler-flag` or `axes.flags` overrides
+  the default cleanly).
 - **`axes.runtime` (or `axes.target`)**: Overrides `defaults.targets` (`jit`,
   `aot`, `wasm`, `js`).
 - **`baseline`**: Marks the reference coordinate (defaults to the first entry of

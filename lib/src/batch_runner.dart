@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'blackhole.dart';
+import 'clock.dart';
 import 'harness.dart';
 
 /// Result from executing a single calibrated measurement batch.
@@ -20,7 +21,7 @@ abstract final class BatchRunner() {
   /// Runs a single synchronous measurement batch for [benchmark] with
   /// [iterations].
   static BatchMeasurement runSync(Benchmark benchmark, int iterations) {
-    final stopwatch = Stopwatch();
+    final stopwatch = createStopwatch();
 
     stopwatch.start();
     for (var i = 0; i < iterations; i++) {
@@ -47,7 +48,7 @@ abstract final class BatchRunner() {
     AsyncBenchmark benchmark,
     int iterations,
   ) async {
-    final stopwatch = Stopwatch();
+    final stopwatch = createStopwatch();
 
     stopwatch.start();
     for (var i = 0; i < iterations; i++) {
@@ -72,7 +73,7 @@ abstract final class BatchRunner() {
     BenchmarkVariant variant,
     int iterations,
   ) {
-    final stopwatch = Stopwatch();
+    final stopwatch = createStopwatch();
 
     stopwatch.start();
     for (var i = 0; i < iterations; i++) {

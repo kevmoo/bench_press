@@ -1514,6 +1514,72 @@ void main() {
       check(summary).contains('| single_proc_bench | `jit` |');
       check(summary).contains('| 1 | - | ✅ Stable |');
     });
+
+    test(
+      'renderSuite omits JS/Wasm engine and compiler flags header lines when '
+      'absent or empty, and renders them cleanly when present',
+      () {
+        final entry = _createEntry('encode', 'js', 100.0);
+
+        final plainSuite = BenchmarkSuiteResult(
+          timestamp: DateTime.parse('2026-08-30T00:00:00.000Z'),
+          environment: const EnvironmentInfo(
+            dartVersion: '3.15.0',
+            os: 'linux',
+            arch: 'x64',
+          ),
+          benchmarks: [entry],
+        );
+        final plainReport = MarkdownReporter.renderSuite(plainSuite);
+        check(plainReport)
+          ..not(.it()..contains('**JS/Wasm Engine**'))
+          ..not(.it()..contains('**Compiler Flags**'));
+
+        final emptyFlagsSuite = BenchmarkSuiteResult(
+          timestamp: DateTime.parse('2026-08-30T00:00:00.000Z'),
+          environment: const EnvironmentInfo(
+            dartVersion: '3.15.0',
+            os: 'linux',
+            arch: 'x64',
+            extra: {
+              'compiler_flags': {'aot': <String>[]},
+            },
+          ),
+          benchmarks: [entry],
+        );
+        check(MarkdownReporter.renderSuite(emptyFlagsSuite))
+            .not(.it()..contains('**Compiler Flags**'));
+
+        final fullSuite = BenchmarkSuiteResult(
+          timestamp: DateTime.parse('2026-08-30T00:00:00.000Z'),
+          environment: const EnvironmentInfo(
+            dartVersion: '3.15.0',
+            os: 'linux',
+            arch: 'x64',
+            extra: {
+              'js_engine': 'node v24.23.0',
+              'compiler_flags': {
+                'wasm': ['-O2'],
+                'js': ['-O4', '--no-minify'],
+                'aot': <String>[],
+              },
+            },
+          ),
+          benchmarks: [entry],
+        );
+        // Verify formatting both directly and after JSON round-trip.
+        final reloaded = BenchmarkSuiteResult.fromJsonString(
+          fullSuite.toFormattedJson(),
+        );
+        final report = MarkdownReporter.renderSuite(reloaded);
+        check(report)
+          ..contains('**JS/Wasm Engine**: node v24.23.0  ')
+          ..contains(
+            '**Compiler Flags**: `js`: `-O4 --no-minify`, `wasm`: `-O2`  ',
+          )
+          ..not(.it()..contains('`aot`'));
+      },
+    );
   });
 }
 

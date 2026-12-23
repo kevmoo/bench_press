@@ -18,7 +18,7 @@ import 'sdk.dart';
 
 export 'run_command.dart' show RunCommand;
 
-const String benchPressVersion = '0.4.3-wip';
+const String benchPressVersion = '0.5.1-wip';
 
 /// The top-level command runner for `bench_press`.
 final class BenchPressCommandRunner({

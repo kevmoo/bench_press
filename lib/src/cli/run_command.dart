@@ -67,8 +67,8 @@ final class RunCommand({
         'output',
         abbr: 'o',
         help:
-            'File path to save/merge benchmark suite results JSON. Falls back '
-            'to defaults.output in bench_press.yaml, then '
+            'File path to save benchmark suite results JSON. Falls back to '
+            'defaults.output in bench_press.yaml, then '
             '$defaultTelemetryFileName.',
       )
       ..addOption(
@@ -79,7 +79,16 @@ final class RunCommand({
       ..addFlag(
         'no-save',
         negatable: false,
-        help: 'Do not save/merge JSON results to disk.',
+        help: 'Do not save JSON results to disk.',
+      )
+      ..addFlag(
+        'merge',
+        negatable: true,
+        defaultsTo: false,
+        help:
+            'Merge results into an existing output JSON file instead of '
+            'overwriting it. Pass --no-merge to override defaults.merge in '
+            'bench_press.yaml.',
       )
       ..addOption(
         'trials',
@@ -441,6 +450,7 @@ final class RunCommand({
 
     BenchmarkSuiteResult? suite;
     var hasFailures = false;
+    final provenance = RunProvenance();
 
     for (final discovered in files) {
       final result = await _executeFileCoordinates(
@@ -457,6 +467,7 @@ final class RunCommand({
         vmFlags: vmFlags,
         cpuAffinity: cpuAffinity,
         effectiveSdk: effectiveSdk,
+        provenance: provenance,
       );
       if (result.hasFailures) {
         hasFailures = true;
@@ -472,9 +483,10 @@ final class RunCommand({
     }
 
     return _finishSuiteExecution(
-      _attachHostCheck(suite, hostCheck),
+      _attachHostCheck(attachRunProvenance(suite, provenance), hostCheck),
       hasFailures: hasFailures,
       configuredOutput: config.defaults.output,
+      merge: _resolveRunMerge(config),
       threshold: threshold,
     );
   }
@@ -514,6 +526,11 @@ final class RunCommand({
       benchmarks: suite.benchmarks,
     );
   }
+
+  bool _resolveRunMerge(BenchPressConfig config) =>
+      argResults!.wasParsed('merge')
+      ? argResults!.flag('merge')
+      : config.defaults.merge;
 
   ({int? trials, int? maxTrials}) _resolveTrialCounts(BenchPressConfig config) {
     final trialsStr = argResults!.option('trials');
@@ -569,6 +586,7 @@ final class RunCommand({
     BenchmarkSuiteResult suite, {
     required bool hasFailures,
     required String configuredOutput,
+    required bool merge,
     required double threshold,
   }) {
     final noSave = argResults!.flag('no-save');
@@ -576,7 +594,12 @@ final class RunCommand({
         argResults!.option('save') ??
         argResults!.option('output') ??
         expandHomeDirectory(configuredOutput);
-    final finalSuite = !noSave ? suite.mergeAndSave(File(outputPath)) : suite;
+    final finalSuite = persistSuiteResults(
+      suite,
+      outputFile: File(outputPath),
+      noSave: noSave,
+      merge: merge,
+    );
 
     final format = argResults!.option('format')!;
     final title = argResults!.option('title');
@@ -686,6 +709,7 @@ final class RunCommand({
     required List<String> vmFlags,
     required CpuAffinity? cpuAffinity,
     required DartSdk effectiveSdk,
+    required RunProvenance provenance,
   }) async {
     final (:cells, :compileFailed) = await _compileFileCells(
       discovered: discovered,
@@ -719,6 +743,7 @@ final class RunCommand({
               forceRun: forceRun,
               isolateMode: isolateMode,
               vmFlags: vmFlags,
+              provenance: provenance,
             );
             if (single.hasFailures) hasFailures = true;
             return single.suite;
@@ -886,6 +911,7 @@ final class RunCommand({
     required bool forceRun,
     required bool isolateMode,
     required List<String> vmFlags,
+    required RunProvenance provenance,
   }) async {
     final execResult = await cell.processRunner.execute(
       compilationResult: cell.compilation,
@@ -914,6 +940,13 @@ final class RunCommand({
       return (suite: null, hasFailures: true);
     }
 
+    await provenance.recordExecutedCell(
+      runtime: cell.runtime,
+      compilerFlags: cell.compilation.compilerFlags,
+      cellSdk: cell.processRunner.sdk,
+      environment: suiteResult.environment,
+    );
+
     final coord = cell.coord;
     final taggedBenchmarks = suiteResult.benchmarks.map((b) {
       if (coord.coordinates.isEmpty) return b;
@@ -940,9 +973,9 @@ final class RunCommand({
     List<String> compilerFlags,
   ) {
     final execFlags = [...compilerFlags];
-    final flagVal = coord.resolvedValues['flags'];
+    final flagVal = coord.resolvedValues['flags']?.trim();
     if (flagVal != null && flagVal.isNotEmpty) {
-      execFlags.addAll(flagVal.split(' '));
+      execFlags.addAll(flagVal.split(RegExp(r'\s+')));
     }
     return execFlags;
   }
@@ -985,9 +1018,286 @@ String expandHomeDirectory(String path) {
   return home == null ? path : path.replaceFirst('~', home);
 }
 
+const Duration _mergeTimestampSkewThreshold = Duration(hours: 24);
+
+/// Persists [suite] to [outputFile] by overwriting cleanly or merging into an
+/// existing telemetry file when [merge] is `true`.
+///
+/// Skips all disk I/O when [noSave] is `true`. When merging into a valid
+/// existing file that retains untouched cells, passes a diagnostic warning to
+/// [onWarning] (defaulting to `stderr.writeln`). Corrupt existing files fall
+/// back cleanly to overwriting.
+@visibleForTesting
+BenchmarkSuiteResult persistSuiteResults(
+  BenchmarkSuiteResult suite, {
+  required File outputFile,
+  required bool noSave,
+  required bool merge,
+  void Function(String) onWarning = _writeStderr,
+}) {
+  if (noSave) return suite;
+  if (!merge || !outputFile.existsSync()) {
+    suite.saveToFile(outputFile);
+    return suite;
+  }
+
+  final BenchmarkSuiteResult existing;
+  try {
+    existing = loadSuiteFromFile(outputFile);
+  } on FileSystemException {
+    rethrow;
+  } on Object {
+    suite.saveToFile(outputFile);
+    return suite;
+  }
+
+  final warning = formatMergeWarning(
+    existing: existing,
+    incoming: suite,
+    outputPath: outputFile.path,
+  );
+  if (warning != null) {
+    onWarning(warning);
+  }
+
+  final merged = existing.deepMerge(suite);
+  merged.saveToFile(outputFile);
+  return merged;
+}
+
+void _writeStderr(String message) => stderr.writeln(message);
+
+/// Returns a warning message when merging [incoming] into [existing] retains
+/// untouched cells from [existing], or `null` when every existing cell is
+/// replaced.
+///
+/// Flags mismatches in `dart_version`, `os`, `arch`, and `cpu` (skipping any
+/// field where either side is `null` or `'unknown'` and ignoring
+/// `EnvironmentInfo.extra`), plus `timestamp` skew exceeding 24 hours.
+@visibleForTesting
+String? formatMergeWarning({
+  required BenchmarkSuiteResult existing,
+  required BenchmarkSuiteResult incoming,
+  required String outputPath,
+}) {
+  final incomingKeys = {for (final b in incoming.benchmarks) b.key};
+  final existingKeys = {for (final b in existing.benchmarks) b.key};
+  final retainedCount = existingKeys.difference(incomingKeys).length;
+  if (retainedCount == 0) return null;
+
+  final cellWord = retainedCount == 1 ? 'cell' : 'cells';
+  final buffer = StringBuffer(
+    'Warning: Merging into "$outputPath" retained $retainedCount untouched '
+    '$cellWord from a prior run. Omit --merge (or pass --no-merge) to write '
+    'a clean file.',
+  );
+
+  final mismatches = _describeMergeMismatches(existing, incoming);
+  if (mismatches.isNotEmpty) {
+    buffer.write(' Environment/timestamp mismatch: ${mismatches.join('; ')}.');
+  }
+  return buffer.toString();
+}
+
+List<String> _describeMergeMismatches(
+  BenchmarkSuiteResult existing,
+  BenchmarkSuiteResult incoming,
+) {
+  final oldEnv = existing.environment;
+  final newEnv = incoming.environment;
+  final mismatches = <String>[
+    ?_compareEnvField('dart_version', oldEnv.dartVersion, newEnv.dartVersion),
+    ?_compareEnvField('os', oldEnv.os, newEnv.os),
+    ?_compareEnvField('arch', oldEnv.arch, newEnv.arch),
+    ?_compareEnvField('cpu', oldEnv.cpu, newEnv.cpu),
+  ];
+
+  final skew = incoming.timestamp.difference(existing.timestamp).abs();
+  if (skew > _mergeTimestampSkewThreshold) {
+    mismatches.add(
+      'timestamp (${existing.timestamp.toUtc().toIso8601String()} vs '
+      '${incoming.timestamp.toUtc().toIso8601String()}, '
+      '${_formatMergeDuration(skew)} apart)',
+    );
+  }
+  return mismatches;
+}
+
+String? _compareEnvField(String label, String? oldValue, String? newValue) {
+  if (!_isKnownEnvValue(oldValue) || !_isKnownEnvValue(newValue)) return null;
+  if (oldValue == newValue) return null;
+  return '$label ("$oldValue" vs "$newValue")';
+}
+
+bool _isKnownEnvValue(String? value) =>
+    value != null && value.isNotEmpty && value != 'unknown';
+
+String _formatMergeDuration(Duration duration) {
+  final days = duration.inDays;
+  final remainingHours = duration.inHours.remainder(24);
+  if (remainingHours == 0) return '${days}d';
+  return '${days}d ${remainingHours}h';
+}
+
 typedef _CompiledCell = ({
   MatrixCoordinate coord,
   TargetRuntime runtime,
   CompilationResult compilation,
   BenchmarkProcessRunner processRunner,
 });
+
+/// Accumulates compilation and JS/Wasm engine provenance across cells in a
+/// single `bench_press run` invocation.
+@visibleForTesting
+final class RunProvenance({
+  final Future<String?> Function(JsEngineKind kind, String executable)
+      probeEngine =
+      DartSdk.probeJsEngineVersion,
+}) {
+  final Map<String, List<String>?> _compilerFlagsByTarget = {};
+  final Map<String, String?> _engineVersionCache = {};
+  final Set<String> _detectedEngines = {};
+  EnvironmentInfo? _knownEnvironment;
+
+  /// Records provenance for a successfully executed cell.
+  Future<void> recordExecutedCell({
+    required TargetRuntime runtime,
+    required List<String> compilerFlags,
+    required DartSdk cellSdk,
+    required EnvironmentInfo environment,
+  }) async {
+    if (environment.dartVersion != 'unknown') {
+      _knownEnvironment = environment;
+    }
+    recordCompilerFlags(runtime, compilerFlags);
+    if (runtime == TargetRuntime.js || runtime == TargetRuntime.wasm) {
+      await _recordJsEngine(cellSdk);
+    }
+  }
+
+  /// Records effective compiler flags for a compiled [runtime].
+  ///
+  /// Ignores [TargetRuntime.jit] (which is not compiled). If a target is
+  /// compiled with differing flag lists across matrix cells, it is omitted
+  /// from [resolvedCompilerFlags] because individual entries already record
+  /// `coordinates['flags']`.
+  void recordCompilerFlags(TargetRuntime runtime, List<String> flags) {
+    if (runtime == TargetRuntime.jit) return;
+    final key = runtime.name;
+    if (!_compilerFlagsByTarget.containsKey(key)) {
+      _compilerFlagsByTarget[key] = List<String>.unmodifiable(flags);
+      return;
+    }
+    final existing = _compilerFlagsByTarget[key];
+    if (existing != null && !_listsEqual(existing, flags)) {
+      _compilerFlagsByTarget[key] = null;
+    }
+  }
+
+  Future<void> _recordJsEngine(DartSdk cellSdk) async {
+    final engine = cellSdk.resolveJsEngine();
+    if (engine == null) return;
+    final cacheKey = '${engine.kind.name}:${engine.executable}';
+    final String? version;
+    if (_engineVersionCache.containsKey(cacheKey)) {
+      version = _engineVersionCache[cacheKey];
+    } else {
+      version = await probeEngine(engine.kind, engine.executable);
+      _engineVersionCache[cacheKey] = version;
+    }
+    if (version != null) {
+      _detectedEngines.add(version);
+    }
+  }
+
+  /// Deterministically sorted map of effective compiler flags per compiled
+  /// target whose flags were uniform across all executed cells.
+  Map<String, List<String>> resolvedCompilerFlags() {
+    final keys = _compilerFlagsByTarget.keys.toList()..sort();
+    return {for (final key in keys) key: ?_compilerFlagsByTarget[key]};
+  }
+
+  /// Sorted, comma-joined JS/Wasm host engine version string(s), or `null` if
+  /// no JS/Wasm cell executed or probing failed.
+  String? get resolvedJsEngine {
+    if (_detectedEngines.isEmpty) return null;
+    final sorted = _detectedEngines.toList()..sort();
+    return sorted.join(', ');
+  }
+
+  EnvironmentInfo? get knownEnvironment => _knownEnvironment;
+
+  static bool _listsEqual(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+}
+
+/// Attaches collected [provenance] (`compiler_flags` and `js_engine`) to
+/// [suite]'s `EnvironmentInfo.extra` and replaces `'unknown'` web/JS
+/// subprocess environment metadata with host [EnvironmentInfo.current].
+@visibleForTesting
+BenchmarkSuiteResult attachRunProvenance(
+  BenchmarkSuiteResult suite,
+  RunProvenance provenance, {
+  EnvironmentInfo Function()? hostEnvironment,
+}) {
+  final baseEnv = _resolveSuiteEnvironment(
+    suite.environment,
+    provenance.knownEnvironment,
+    hostEnvironment: hostEnvironment,
+  );
+  final compilerFlags = provenance.resolvedCompilerFlags();
+  final jsEngine = provenance.resolvedJsEngine;
+  if (identical(baseEnv, suite.environment) &&
+      compilerFlags.isEmpty &&
+      jsEngine == null) {
+    return suite;
+  }
+  final extra = <String, Object?>{
+    ...baseEnv.extra,
+    if (compilerFlags.isNotEmpty) 'compiler_flags': compilerFlags,
+    'js_engine': ?jsEngine,
+  };
+  return BenchmarkSuiteResult(
+    version: suite.version,
+    timestamp: suite.timestamp,
+    environment: EnvironmentInfo(
+      dartVersion: baseEnv.dartVersion,
+      os: baseEnv.os,
+      arch: baseEnv.arch,
+      cpu: baseEnv.cpu,
+      hostname: baseEnv.hostname,
+      extra: Map<String, Object?>.unmodifiable(extra),
+    ),
+    benchmarks: suite.benchmarks,
+  );
+}
+
+EnvironmentInfo _resolveSuiteEnvironment(
+  EnvironmentInfo env,
+  EnvironmentInfo? knownEnv, {
+  EnvironmentInfo Function()? hostEnvironment,
+}) {
+  if (env.dartVersion != 'unknown') return env;
+  final fallback =
+      knownEnv ??
+      (hostEnvironment != null
+          ? hostEnvironment()
+          : EnvironmentInfo.current(
+              cpu: env.cpu,
+              hostname: env.hostname,
+              extra: env.extra,
+            ));
+  return EnvironmentInfo(
+    dartVersion: fallback.dartVersion,
+    os: env.os != 'unknown' ? env.os : fallback.os,
+    arch: env.arch != 'unknown' ? env.arch : fallback.arch,
+    cpu: env.cpu ?? fallback.cpu,
+    hostname: env.hostname ?? fallback.hostname,
+    extra: {...fallback.extra, ...env.extra},
+  );
+}

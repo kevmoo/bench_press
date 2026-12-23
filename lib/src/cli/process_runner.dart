@@ -317,9 +317,11 @@ final class const BenchmarkProcessRunner({
     required List<String> vmFlags,
     required List<String> benchArgs,
   }) {
-    final useD8 =
-        sdk.d8Executable != null && (_preferD8 || sdk.nodeExecutable == null);
-    if (useD8) {
+    final engine = sdk.resolveJsEngine();
+    if (engine == null) {
+      throw StateError('No Wasm runner (Node.js or D8) found on PATH.');
+    }
+    if (engine.kind == JsEngineKind.d8) {
       final d8Script = p.setExtension(artifactPath, '.mjs');
       final script = File(d8Script).existsSync() ? d8Script : artifactPath;
       final args = <String>[
@@ -329,13 +331,11 @@ final class const BenchmarkProcessRunner({
         '--',
         ...benchArgs,
       ];
-      return (sdk.d8Executable!, args);
-    } else if (sdk.nodeExecutable != null) {
-      final script = runnerScriptPath ?? artifactPath;
-      final args = <String>[...vmFlags, script, ...benchArgs];
-      return (sdk.nodeExecutable!, args);
+      return (engine.executable, args);
     }
-    throw StateError('No Wasm runner (Node.js or D8) found on PATH.');
+    final script = runnerScriptPath ?? artifactPath;
+    final args = <String>[...vmFlags, script, ...benchArgs];
+    return (engine.executable, args);
   }
 
   (String executable, List<String> processArgs) _resolveJsCommand({
@@ -344,20 +344,18 @@ final class const BenchmarkProcessRunner({
     required List<String> vmFlags,
     required List<String> benchArgs,
   }) {
-    final useD8 =
-        sdk.d8Executable != null && (_preferD8 || sdk.nodeExecutable == null);
-    if (useD8) {
-      final args = <String>[...vmFlags, artifactPath, '--', ...benchArgs];
-      return (sdk.d8Executable!, args);
-    } else if (sdk.nodeExecutable != null) {
-      final script = runnerScriptPath ?? artifactPath;
-      final args = <String>[...vmFlags, script, ...benchArgs];
-      return (sdk.nodeExecutable!, args);
+    final engine = sdk.resolveJsEngine();
+    if (engine == null) {
+      throw StateError('No JavaScript runner (Node.js or D8) found on PATH.');
     }
-    throw StateError('No JavaScript runner (Node.js or D8) found on PATH.');
+    if (engine.kind == JsEngineKind.d8) {
+      final args = <String>[...vmFlags, artifactPath, '--', ...benchArgs];
+      return (engine.executable, args);
+    }
+    final script = runnerScriptPath ?? artifactPath;
+    final args = <String>[...vmFlags, script, ...benchArgs];
+    return (engine.executable, args);
   }
-
-  bool get _preferD8 => sdk.customD8Path != null && sdk.customNodePath == null;
 
   Future<ProcessExecutionResult> _executeIsolate({
     required String scriptPath,
