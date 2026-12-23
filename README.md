@@ -17,7 +17,7 @@ Dart and Flutter.
 - **PayloadPlausibility & Fieller Gating**: Formats `Throughput.bytes` and
   `Throughput.elements` rates (`MB/s`, `GB/s`, `items/s`), flags implausible
   rates (`> 100 GB/s` or size-invariant latencies across `>= 8x` payload
-  spreads), and gates speedups on `isStable` and 95% Fieller confidence
+  spreads), and gates speedups on warmup convergence and 95% Fieller confidence
   intervals.
 
 ## Quickstart
@@ -199,6 +199,10 @@ dart run bench_press validate
 # Render a Markdown/table/JSON report or diff from saved JSON results
 dart run bench_press report --from-json benchmark_results.json
 dart run bench_press diff baseline.json benchmark_results.json
+
+# Render additive deltas (--scale difference) or both ratios and deltas (--scale both)
+dart run bench_press diff --scale both baseline.json benchmark_results.json
+dart run bench_press report --scale difference --from-json benchmark_results.json
 
 # Require a ±2% practical significance / TOST equivalence band
 dart run bench_press diff --threshold 0.02 baseline.json benchmark_results.json

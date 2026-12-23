@@ -40,7 +40,7 @@ void main() {
         check(result.exitCode).equals(0);
         check(resultsFile.existsSync()).isTrue;
 
-        final suite = BenchmarkSuiteResult.loadFromFile(resultsFile);
+        final suite = loadSuiteFromFile(resultsFile);
         check(suite.benchmarks.length).equals(1);
         check(suite.benchmarks.first.name).equals('e2e_calc');
 
@@ -667,9 +667,7 @@ matrix:
           ..contains('dart_version')
           ..contains('timestamp');
         check(
-          BenchmarkSuiteResult.loadFromFile(resultsFile).benchmarks
-              .map((b) => b.name)
-              .toList(),
+          loadSuiteFromFile(resultsFile).benchmarks.map((b) => b.name).toList(),
         ).deepEquals(['fresh_cli_bench', 'stale_cli_bench']);
 
         final overwriteResult = await Process.run('dart', [
@@ -690,9 +688,7 @@ matrix:
         check(overwriteResult.stderr.toString())
             .not(.it()..contains('Merging into'));
         check(
-          BenchmarkSuiteResult.loadFromFile(resultsFile).benchmarks
-              .map((b) => b.name)
-              .toList(),
+          loadSuiteFromFile(resultsFile).benchmarks.map((b) => b.name).toList(),
         ).deepEquals(['fresh_cli_bench']);
       },
     );
